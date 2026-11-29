@@ -5,14 +5,55 @@
    - Quản lý (/quan-ly): nhân viên, lượt chấm, IP văn phòng, lượt bị từ chối, cài đặt, tải CSV.
    Giờ chấm lấy theo đồng hồ máy chủ (không tin giờ điện thoại). Hiển thị theo giờ Việt Nam (UTC+7). */
 import qrcode from './qrcode.mjs';
-import APP_HTML from './app.html';
 import { ICON_PNG_B64, ICON_192_PNG_B64, APPLE_TOUCH_ICON_B64, ICON_SVG } from './icon.js';
-import { DEMO, DEMO_PIN } from './demo-data.js';
-import { DEMO_HN } from './demo-hoinhap.js';
-import { DEMO_DT } from './demo-daotao.js'; // 12/11 16:30: khóa đào tạo nội bộ mẫu (0.6.1 bản thử)
 import { TAY_LATIN, TAY_VI } from './font-tay.js'; // 12/11: phông viết tay cho phần chào mừng hội nhập // 12/11: hành trình hội nhập mẫu (0.6.1 bản thử)
 import { OG_QL_B64, OG_NV_B64 } from './og-anh.js'; // 08/11: ảnh chia sẻ Facebook/Zalo cho bản chạy thử
-import HRM_HTML from './phan-mem.html'; // 08/11: Phần mềm quản lý nhân sự toàn diện bản xem trước (build/index.html chép sang khi node build.js)
+
+let DEMO = null, DEMO_PIN = '', DEMO_HN = {}, DEMO_DT = {}, DEMO_LOCKED = '';
+let demoAssetsPromise = null;
+function assetRequest(path, base) {
+  const u = new URL(path, base || 'https://assets.local/');
+  return new Request(u, { method: 'GET' });
+}
+function parseDemoExport(source, name) {
+  const marker = 'export const ' + name + ' = ', start = source.indexOf(marker);
+  if (start < 0) throw new Error('Thiếu dữ liệu mẫu ' + name);
+  const raw = source.slice(start + marker.length).trim(), open = raw[0];
+  if (open === '"') { let esc = false; for (let i = 1; i < raw.length; i++) { if (!esc && raw[i] === '"') return JSON.parse(raw.slice(0, i + 1)); esc = !esc && raw[i] === '\\'; if (raw[i] !== '\\') esc = false; } }
+  const close = open === '[' ? ']' : '}', stack = [];
+  let quoted = false, esc = false;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (quoted) { if (esc) esc = false; else if (ch === '\\') esc = true; else if (ch === '"') quoted = false; continue; }
+    if (ch === '"') { quoted = true; continue; }
+    if (ch === '{' || ch === '[') stack.push(ch);
+    else if (ch === '}' || ch === ']') { stack.pop(); if (!stack.length && ch === close) return JSON.parse(raw.slice(0, i + 1)); }
+  }
+  throw new Error('Dữ liệu mẫu hỏng ' + name);
+}
+async function readDemoAsset(env, path, names, base) {
+  const res = await env.ASSETS.fetch(assetRequest(path, base));
+  if (!res.ok) throw new Error('Không tải được ' + path);
+  const source = await res.text(), out = {};
+  for (const name of names) out[name] = parseDemoExport(source, name);
+  return out;
+}
+async function ensureDemoAssets(env, base) {
+  if (DEMO) return;
+  if (!demoAssetsPromise) {
+    demoAssetsPromise = Promise.all([
+      readDemoAsset(env, '/demo-data.js', ['DEMO', 'DEMO_PIN'], base),
+      readDemoAsset(env, '/demo-hoinhap.js', ['DEMO_HN'], base),
+      readDemoAsset(env, '/demo-daotao.js', ['DEMO_DT'], base)
+    ]).then(([data, hn, dt]) => {
+      DEMO = data.DEMO; DEMO_PIN = data.DEMO_PIN; DEMO_HN = hn.DEMO_HN; DEMO_DT = dt.DEMO_DT;
+      let locked = '';
+      for (const c of DEMO.cty) for (const e of c.ds) for (const x of e.congs) if (!x.du_lieu.tam && x.ym > locked) locked = x.ym;
+      DEMO_LOCKED = locked;
+    }).catch(e => { demoAssetsPromise = null; throw e; });
+  }
+  await demoAssetsPromise;
+}
 
 const VER = '1.0.3';  // 13/11/2026 18:30 (bản 0.8.1 phần mềm): một tài khoản chung – tài khoản có quyền quản trị dùng mật khẩu, trang /quan-tri, dữ liệu phần mềm quản trị lưu trên máy chủ, mã cài đặt lần đầu. Trước: '0.4.6';  // 13/11/2026 14:55: nhiều người có quyền duyệt đơn (ai duyệt trước thì đơn chuyển trạng thái, ghi tên người duyệt) + màn Bộ phận của tôi. Trước: '0.4.5';  // 12/11/2026 22:54: ca có yêu cầu có mặt sớm (som, som_ngay) hiện trên app. Trước: '0.4.4';  // 12/11/2026: hành trình hội nhập trên app nhân viên (đi cùng phần mềm 0.6.1)
 // trước: VER '0.4.1'  // 07/11/2026: nối Phần mềm quản lý nhân sự toàn diện (đồng bộ nhân viên, lượt chấm, đơn nghỉ, xác nhận công)
@@ -37,7 +78,6 @@ function demoSynDay(e, iso) {
   return { vao: h % 17 === 0 ? a + 6 + h % 20 : a - 4 - h % 22, ra: b + 1 + (h >> 3) % 27 };
 }
 function demoPunchSt(db, ma, t, loai, ghi) { return db.prepare("INSERT INTO cham (ma, t, loai, cach, ip, wifi, tb, ghi) VALUES (?, ?, ?, 'wifi', '', 1, ?, ?)").bind(ma, t, loai, MAU, ghi); }
-const DEMO_LOCKED = (() => { let m = ''; for (const c of DEMO.cty) for (const e of c.ds) for (const x of e.congs) if (!x.du_lieu.tam && x.ym > m) m = x.ym; return m; })();
 function isDemo(env, url) { return env.DEMO === '1' || /^chamcong-thu\./i.test(url.hostname); }
 /* ----- 0.4.2: lịch xếp ca ----- */
 const ISO_RE = /^\d{4}-\d{2}-\d{2}$/, MA_RE = /^[^\x00-\x1f<>"'`\\]{1,20}$/; // 18/11/2026 1.0.2: Mã NV linh hoạt (khớp phần mềm), chỉ chặn ký tự đặc biệt nguy hiểm
@@ -620,6 +660,7 @@ function bcDue(def, now) {
 }
 async function bcCron(env) {
   const db = env.DB; await ensureSchema(db); const cfg = await getCfg(db), demo = env.DEMO === '1' || cfg.demo_host === '1', now = Date.now(), origin = cfg.origin || '';
+  if (demo) await ensureDemoAssets(env);
   if (!demo) await tbDon(db, cfg, now).catch(e => console.error('tbDon', e));
   await ccCalcSchedule(db, cfg, now).catch(e => console.error('ccCalcSchedule', e));
   for (const r of (await db.prepare('SELECT cty, du_lieu FROM bc').all()).results) {
@@ -1261,6 +1302,7 @@ async function api(req, env, url) {
   const body = req.method === 'POST' ? await req.json().catch(() => ({})) : {};
   let cfg = await getCfg(db);
   const demo = isDemo(env, url);
+  if (demo) await ensureDemoAssets(env, url);
   if (demo && await demoPrep(db, cfg, now)) cfg = await getCfg(db);
   if (demo && cfg.demo_host !== '1') { await setCfg(db, { demo_host: '1' }); cfg = await getCfg(db); } // 16/11: hẹn giờ gửi báo cáo cần biết đây là máy chủ thử
   const isSetup = !!cfg.ql_pin;
@@ -2496,27 +2538,49 @@ function htmlEsc(s) { return String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;',
 const MANIFEST = JSON.stringify({ name: 'HRM-VCS', short_name: 'HRM-VCS', start_url: '/', scope: '/', display: 'standalone', background_color: '#FFFFFF', theme_color: '#2F7D4F', icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }, { src: '/icon.png', sizes: '512x512', type: 'image/png' }] });
 function b64ToBytes(b64) { const s = atob(b64), a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; }
 const SEC = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', 'permissions-policy': 'camera=(), microphone=(), geolocation=(self)' };
-const HTML_CACHE_MAX_AGE = 30;
-function htmlCacheKey(req, path) { const u = new URL(req.url); u.pathname = path; u.search = ''; return new Request(u.toString(), { method: 'GET' }); }
-function htmlEtag(kind, route, demo, source) { return '"' + kind + '-' + VER + '-' + route + '-' + (demo ? 'demo' : 'prod') + '-' + source.length + '"'; }
+function htmlEtag(kind, route, demo) { return '"' + kind + '-' + VER + '-' + route + '-' + (demo ? 'demo' : 'prod') + '"'; }
 function htmlNotModified(req, res) {
   const tag = res.headers.get('etag'), inm = req.headers.get('if-none-match');
   if (tag && inm && (inm === '*' || inm.split(',').some(x => x.trim() === tag))) return new Response(null, { status: 304, headers: new Headers(res.headers) });
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers: new Headers(res.headers) });
 }
-async function cachedHtml(req, ctx, path, etag, render) {
-  const key = htmlCacheKey(req, path), cache = typeof caches === 'undefined' ? null : caches.default;
-  let res = null;
-  if (cache) try { res = await cache.match(key); } catch (e) { }
-  if (!res) {
-    const h = new Headers({ ...SEC, 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=' + HTML_CACHE_MAX_AGE + ', s-maxage=' + HTML_CACHE_MAX_AGE + ', stale-while-revalidate=60', etag });
-    res = new Response(await render(), { headers: h });
-    if (cache) {
-      const put = cache.put(key, res.clone()).catch(() => { });
-      if (ctx && ctx.waitUntil) ctx.waitUntil(put); else await put;
-    }
+async function staticAsset(env, path, req) { return env.ASSETS.fetch(assetRequest(path, req ? req.url : undefined)); }
+async function streamHtml(req, env, path, etag, handlers) {
+  const src = await staticAsset(env, path, req);
+  if (!src.ok) return src;
+  const headers = new Headers(src.headers);
+  Object.entries(SEC).forEach(([k, v]) => headers.set(k, v));
+  headers.set('content-type', 'text/html; charset=utf-8');
+  headers.set('cache-control', 'public, max-age=30, s-maxage=30, stale-while-revalidate=60');
+  const sourceTag = (src.headers.get('etag') || '').replace(/[^0-9A-Za-z_-]/g, '');
+  headers.set('etag', etag.slice(0, -1) + (sourceTag ? '-' + sourceTag : '') + '"');
+  headers.delete('content-length');
+  headers.delete('content-encoding');
+  const tag = headers.get('etag'), inm = req.headers.get('if-none-match');
+  if (tag && inm && (inm === '*' || inm.split(',').some(x => x.trim() === tag))) {
+    if (src.body) try { await src.body.cancel(); } catch (e) { }
+    return new Response(null, { status: 304, headers });
   }
-  return htmlNotModified(req, res);
+  let rw = new HTMLRewriter();
+  if (handlers.head) rw = rw.on('head', { element: handlers.head });
+  if (handlers.link) rw = rw.on('link', { element: handlers.link });
+  if (handlers.script) {
+    let scriptText = '';
+    rw = rw.on('script:not([src])', { text(chunk) {
+      scriptText += chunk.text;
+      if (!chunk.lastInTextNode) { chunk.remove(); return; }
+      const fullText = scriptText; scriptText = '';
+      chunk.replace(handlers.script(fullText));
+    } });
+  }
+  return htmlNotModified(req, new Response(rw.transform(src).body, { status: src.status, headers }));
+}
+function demoOgTags(url, route) {
+  const og = route === 'ql'
+    ? { t: 'Trang quản lý chấm công – bản chạy thử', d: 'Thiết lập mạng Wi‑Fi văn phòng, xem lượt chấm của nhân viên. Dữ liệu mẫu, dùng thử miễn phí – VIETCASA.', i: '/og-ql.jpg', u: '/quan-ly' }
+    : { t: 'App cho nhân viên – bản chạy thử', d: 'Chấm công, xem công từng ngày, gửi đơn nghỉ cho quản lý duyệt, xem lương cả năm, hồ sơ của mình – ngay trên điện thoại. Dữ liệu mẫu, dùng thử miễn phí – VIETCASA.', i: '/og-nv.jpg?v=0511', u: '/' };
+  const o = htmlEsc(url.origin), t = htmlEsc(og.t), d = htmlEsc(og.d), i = htmlEsc(og.i), u = htmlEsc(og.u);
+  return '<meta name="description" content="' + d + '"><meta property="og:type" content="website"><meta property="og:site_name" content="VIETCASA"><meta property="og:title" content="' + t + '"><meta property="og:description" content="' + d + '"><meta property="og:url" content="' + o + u + '"><meta property="og:image" content="' + o + i + '?v=0811"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:locale" content="vi_VN"><meta name="twitter:card" content="summary_large_image">';
 }
 
 export default {
@@ -2538,35 +2602,42 @@ export default {
       if (url.pathname === '/font/tay-latin.woff2' || url.pathname === '/font/tay-vi.woff2') return new Response(b64ToBytes(url.pathname === '/font/tay-vi.woff2' ? TAY_VI : TAY_LATIN), { headers: { 'content-type': 'font/woff2', 'cache-control': 'public, max-age=2592000, immutable' } });
       if (url.pathname === '/qr-app.svg') return new Response(qrSvg(url.origin + '/'), { headers: { 'content-type': 'image/svg+xml', 'cache-control': 'max-age=3600', 'access-control-allow-origin': '*' } }); // 12/11: mã QR mở app nhân viên (phần mềm hiện ở trang Ứng dụng nhân viên)
       if (url.pathname === '/icon.svg') return new Response(ICON_SVG, { headers: { 'content-type': 'image/svg+xml', 'cache-control': 'max-age=86400' } });
-      if (/^\/phan-mem\/?$/.test(url.pathname) && isDemo(env, url)) return new Response(HRM_HTML, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' } });
+      if (/^\/phan-mem\/?$/.test(url.pathname) && isDemo(env, url)) {
+        const res = await staticAsset(env, '/phan-mem.html', req), headers = new Headers(res.headers);
+        headers.set('content-type', 'text/html; charset=utf-8'); headers.set('cache-control', 'no-cache'); headers.set('x-content-type-options', 'nosniff'); headers.set('referrer-policy', 'no-referrer');
+        return new Response(res.body, { status: res.status, headers });
+      }
       // 13/11/2026: trang quản trị của đơn vị = Phần mềm quản lý nhân sự toàn diện chạy ngay trên máy chủ này, dữ liệu lưu trên máy chủ (bản thử: chuyển sang /phan-mem dùng dữ liệu mẫu)
       if (/^\/quan-tri\/?$/.test(url.pathname)) {
         if (isDemo(env, url)) return Response.redirect(url.origin + '/phan-mem' + url.search, 302);
-        const res = await cachedHtml(req, ctx, '/quan-tri', htmlEtag('hrm', 'qt', false, HRM_HTML), async () => {
-          const sv = '<script>window.QTT_SV=' + JSON.stringify({ v: VER, api: '/api/qt/' }) + ';window.QTT_BR=' + brJs(await brCfg(env)) + ';</script>';
-          return HRM_HTML.replace(/<head([^>]*)>/i, m => m + sv);
+        const c = await brCfg(env), sv = '<script>window.QTT_SV=' + JSON.stringify({ v: VER, api: '/api/qt/' }) + ';window.QTT_BR=' + brJs(c) + ';</script>';
+        const res = await streamHtml(req, env, '/phan-mem.html', htmlEtag('hrm', 'qt', false), {
+          head(el) { el.append(sv, { html: true }); }
         });
         return withMay(res);
       }
       if (/^\/og-(ql|nv)\.jpg$/.test(url.pathname) && isDemo(env, url)) return new Response(b64ToBytes(url.pathname === '/og-ql.jpg' ? OG_QL_B64 : OG_NV_B64), { headers: { 'content-type': 'image/jpeg', 'cache-control': 'max-age=86400' } });
       if (/^\/tuyen-dung(\/|$)/.test(url.pathname) && !isDemo(env, url)) { await ensureSchema(env.DB); const r = await tdTrang(env.DB, url); if (r) return r; } // 17/11: cổng tuyển dụng của công ty
+      if (/^\/(?:app|phan-mem)\.html$|^\/demo-(?:data|hoinhap|daotao)\.js$/.test(url.pathname)) return staticAsset(env, url.pathname, req);
       const routePath = url.pathname.replace(/\/+$/, '') || '/';
       const ROUTES = { '/': 'nv', '/app': 'nv', '/q': 'q', '/tram': 'tram', '/quan-ly': 'ql' };
       const route = ROUTES[routePath];
       if (!route) return new Response('Không có trang này', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
-      const demo = isDemo(env, url), cachePath = routePath === '/' ? '/app' : routePath;
-      const res = await cachedHtml(req, ctx, cachePath, htmlEtag('app', route, demo, APP_HTML), async () => {
-        let html = APP_HTML.replace('{{ROUTE}}', route).replace(/{{VER}}/g, VER);
-        if (!demo) { const c = await brCfg(env), lg = /^data:image\/(png|webp|jpeg|svg\+xml);base64,/.exec(c.br_logo || ''); if (lg) { const ext = lg[1] === 'jpeg' ? 'jpg' : lg[1] === 'svg+xml' ? 'svg' : lg[1]; html = html.replace('<link rel="icon" href="/icon.svg" type="image/svg+xml">', '<link rel="icon" href="/logo.' + ext + '">'); } html = html.replace('</head>', '<script>window.QTT_BR=' + brJs(c) + ';</script>\n</head>'); } // 16/11/2026: thương hiệu riêng
-        // 08/11: thẻ chia sẻ (tiêu đề + ảnh) khi dán link bản chạy thử lên Facebook/Zalo – chỉ ở bản thử, máy chủ của công ty không có
-        if (demo && (route === 'ql' || route === 'nv')) {
-          const og = route === 'ql'
-            ? { t: 'Trang quản lý chấm công – bản chạy thử', d: 'Thiết lập mạng Wi‑Fi văn phòng, xem lượt chấm của nhân viên. Dữ liệu mẫu, dùng thử miễn phí – VIETCASA.', i: '/og-ql.jpg', u: '/quan-ly' }
-            : { t: 'App cho nhân viên – bản chạy thử', d: 'Chấm công, xem công từng ngày, gửi đơn nghỉ cho quản lý duyệt, xem lương cả năm, hồ sơ của mình – ngay trên điện thoại. Dữ liệu mẫu, dùng thử miễn phí – VIETCASA.', i: '/og-nv.jpg?v=0511', u: '/' };
-          const o = url.origin;
-          html = html.replace('<title>HRM-VCS</title>', '<title>HRM-VCS</title>\n<meta name="description" content="' + og.d + '">\n<meta property="og:type" content="website">\n<meta property="og:site_name" content="VIETCASA">\n<meta property="og:title" content="' + og.t + '">\n<meta property="og:description" content="' + og.d + '">\n<meta property="og:url" content="' + o + og.u + '">\n<meta property="og:image" content="' + o + og.i + '?v=0811">\n<meta property="og:image:width" content="1200">\n<meta property="og:image:height" content="630">\n<meta property="og:locale" content="vi_VN">\n<meta name="twitter:card" content="summary_large_image">');
+      const demo = isDemo(env, url), c = demo ? null : await brCfg(env);
+      const res = await streamHtml(req, env, '/app.html', htmlEtag('app', route, demo), {
+        head(el) {
+          if (!demo) el.append('<script>window.QTT_BR=' + brJs(c) + ';</script>', { html: true }); // 16/11/2026: thương hiệu riêng
+          if (demo && (route === 'ql' || route === 'nv')) el.append(demoOgTags(url, route), { html: true }); // 08/11: thẻ chia sẻ cho bản chạy thử
+        },
+        link(el) {
+          if (!demo) {
+            const lg = /^data:image\/(png|webp|jpeg|svg\+xml);base64,/.exec(c.br_logo || '');
+            if (lg && el.getAttribute('rel') === 'icon' && el.getAttribute('href') === '/icon.svg') { const ext = lg[1] === 'jpeg' ? 'jpg' : lg[1] === 'svg+xml' ? 'svg' : lg[1]; el.setAttribute('href', '/logo.' + ext); el.removeAttribute('type'); }
+          }
+        },
+        script(text) {
+          return text.replace('{{ROUTE}}', route).replace(/{{VER}}/g, VER);
         }
-        return html;
       });
       return withMay(res);
     } catch (e) {
