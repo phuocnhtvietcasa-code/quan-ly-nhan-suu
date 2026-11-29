@@ -2528,12 +2528,12 @@ function boot(msg) {
     if (qrErr) { $('#res').innerHTML = '<div class="msg err">' + esc(qrErr) + '</div>'; qrErr = ''; }
   });
 }
-var REFRESH_BUSY = false, REFRESH_DEFERRED = false;
+var REFRESH_BUSY = false, REFRESH_DEFERRED = false, APP_REFRESH_TIMER = null;
 function appHasOpenModal() { var sh = $('#sheet'); return !!((sh && !sh.hidden) || document.querySelector('.tbp,.req-lightbox,.nvx-doc')); }
 function appSilentRefresh() {
   if (ROUTE !== 'nv' && ROUTE !== 'q') return;
-  if (appHasOpenModal()) { REFRESH_DEFERRED = true; return; }
   if (document.visibilityState !== 'visible') return;
+  if (appHasOpenModal()) { REFRESH_DEFERRED = true; return; }
   if (REFRESH_BUSY) return; REFRESH_BUSY = true;
   api('/api/trang-thai').then(function (st) {
     if (appHasOpenModal()) { REFRESH_DEFERRED = true; return; }
@@ -2542,9 +2542,21 @@ function appSilentRefresh() {
     var sc = $('.nvx-scr'), y = sc ? sc.scrollTop : 0; document.title = 'HRM-VCS'; nvView(st); var sc2 = $('.nvx-scr'); if (sc2) sc2.scrollTop = y;
   }).finally(function () { REFRESH_BUSY = false; });
 }
-document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') appSilentRefresh(); });
+function appScheduleRefresh() {
+  if (APP_REFRESH_TIMER) clearTimeout(APP_REFRESH_TIMER);
+  if (ROUTE !== 'nv' && ROUTE !== 'q' || document.visibilityState !== 'visible') { APP_REFRESH_TIMER = null; return; }
+  APP_REFRESH_TIMER = setTimeout(function () {
+    APP_REFRESH_TIMER = null;
+    if (document.visibilityState === 'visible' && !appHasOpenModal()) appSilentRefresh();
+    appScheduleRefresh();
+  }, 20000 + Math.floor(Math.random() * 10000));
+}
+document.addEventListener('visibilitychange', function () {
+  if (document.visibilityState === 'visible') { appSilentRefresh(); appScheduleRefresh(); }
+  else if (APP_REFRESH_TIMER) { clearTimeout(APP_REFRESH_TIMER); APP_REFRESH_TIMER = null; }
+});
 window.addEventListener('focus', appSilentRefresh);
-setInterval(function () { if (document.visibilityState === 'visible') appSilentRefresh(); }, 15000);
+appScheduleRefresh();
 
 /* ================= MÀN HÌNH CHUNG (/tram) ================= */
 var tramTimer = null, wakeLock = null, tramData = null;
