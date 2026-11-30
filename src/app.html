@@ -843,6 +843,27 @@ td.ipbox,td.num{white-space:nowrap;word-break:normal}
   .nvx-wrap:has(>.nvx-demo) .nvx-hd{padding-top:16px}
   .nvx-sheet,.hnx-dv{top:var(--sat)}
 }
+/* mobile app shell: one fixed viewport and one scroll owner */
+@media (max-width:699px){
+  html.app-route-lock,body.app-route-lock{position:fixed;inset:0;width:100%;height:100dvh;overflow:hidden;overscroll-behavior:none;touch-action:pan-y}
+  body.app-route-lock #app{width:100%;height:100%;min-height:0;overflow:hidden}
+  body.app-route-lock #app>.wrap{height:100%;min-height:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;padding-bottom:calc(28px + env(safe-area-inset-bottom));touch-action:pan-y}
+  .nvx-wrap{height:100dvh;min-height:0;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top)}
+  .nvx-wrap>.nvx{flex:1 1 auto;height:auto;min-height:0;overflow:hidden;display:flex;flex-direction:column}
+  .nvx-wrap>.nvx>.nvx-scr{flex:1 1 auto;min-height:0;height:auto;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;padding-bottom:calc(76px + env(safe-area-inset-bottom));touch-action:pan-y}
+  .nvx-wrap .nvx-hero{padding-top:20px}
+  .nvx-wrap .nvx-hd{padding-top:16px}
+  .nvx-scr>.nvx-hd{position:sticky;top:0;z-index:30;background:var(--mcard)}
+  .nvx-nav{padding-bottom:env(safe-area-inset-bottom)}
+  .nvx-sheet{overscroll-behavior:contain}
+  .nvx-sheet .bd{touch-action:none}
+  .nvx-sheet .pn{display:flex;flex-direction:column;max-height:min(88dvh,calc(100dvh - env(safe-area-inset-top) - 16px));max-height:min(88dvh,calc(var(--nvx-vvh,100dvh) - env(safe-area-inset-top) - 16px));overflow:hidden;overscroll-behavior:contain;padding-bottom:0;bottom:var(--nvx-vv-bottom,0px);touch-action:pan-y}
+  .nvx-sheet.full .pn{height:auto;max-height:min(88dvh,calc(var(--nvx-vvh,100dvh) - env(safe-area-inset-top) - 16px))}
+  .nvx-sheet .hd{flex:0 0 auto;position:sticky;top:0;z-index:6;background:var(--mcard)}
+  .nvx-sheet .bdy{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;touch-action:pan-y;scroll-padding-top:10px;scroll-padding-bottom:calc(76px + env(safe-area-inset-bottom));padding-bottom:12px}
+  .nvx-sheet .bdy>.nvx-form{max-height:none;overflow:visible;padding-bottom:0}
+  .nvx-sheet .bdy>.nvx-form>.nvx-2:has(>button){position:sticky;bottom:0;z-index:5;background:var(--mcard);margin-top:10px;padding-top:10px;padding-bottom:max(12px,env(safe-area-inset-bottom));border-top:1px solid var(--mline)}
+}
 @media (max-width:699px) and (prefers-color-scheme:dark){:root:not([data-theme="light"]) .nvx-wrap:not(:has(.nvx-hero)):not(:has(>.nvx-demo))::before{background:#121410}}
 
 /* 16/11/2026: đơn xin đi muộn / về sớm · thông báo đẩy */
@@ -897,6 +918,20 @@ td.ipbox,td.num{white-space:nowrap;word-break:normal}
 <script>
 'use strict';
 var ROUTE = '{{ROUTE}}', VER = '{{VER}}';
+var APP_ROUTE_LOCK = ROUTE === 'nv' || ROUTE === 'q' || ROUTE === 'ql';
+if (APP_ROUTE_LOCK) {
+  document.documentElement.classList.add('app-route-lock');
+  document.body.classList.add('app-route-lock');
+  (function () {
+    var vv = window.visualViewport, raf = 0;
+    function syncVisualViewport() {
+      if (raf) return;
+      raf = requestAnimationFrame(function () { raf = 0; var h = vv ? vv.height : window.innerHeight, bottom = vv ? Math.max(0, window.innerHeight - vv.height - (vv.offsetTop || 0)) : 0; if (h > 0) { document.documentElement.style.setProperty('--nvx-vvh', Math.round(h) + 'px'); document.documentElement.style.setProperty('--nvx-vv-bottom', Math.round(bottom) + 'px'); } });
+    }
+    syncVisualViewport(); window.addEventListener('resize', syncVisualViewport, { passive: true });
+    if (vv) { vv.addEventListener('resize', syncVisualViewport, { passive: true }); vv.addEventListener('scroll', syncVisualViewport, { passive: true }); }
+  }());
+}
 var $ = function (s, r) { return (r || document).querySelector(s); };
 var app = $('#app');
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
