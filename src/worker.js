@@ -2570,7 +2570,7 @@ async function streamHtml(req, env, path, etag, handlers) {
       scriptText += chunk.text;
       if (!chunk.lastInTextNode) { chunk.remove(); return; }
       const fullText = scriptText; scriptText = '';
-      chunk.replace(handlers.script(fullText));
+      chunk.replace(handlers.script(fullText), { html: true });
     } });
   }
   return htmlNotModified(req, new Response(rw.transform(src).body, { status: src.status, headers }));
