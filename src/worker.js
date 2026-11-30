@@ -187,12 +187,12 @@ async function caNgay(db, cfg, HS, ma, ngay) {
   if (LC && (LC.sx || []).includes(ma)) {
     const r = await db.prepare('SELECT ca FROM lich WHERE ma = ? AND ngay = ?').bind(ma, ngay).first(); if (!r || !r.ca || r.ca === 'N') return null;
     const ps = String(r.ca).split('+').map(k => (LC.ca || []).find(c => c.id === k)).filter(Boolean); if (!ps.length || !ps[0].vao) return null;
-    return { vao: ps[0].vao, ra: ps[ps.length - 1].ra, som: +ps[0].som || 0 };
+    return { vao: ps[0].vao, ra: ps[ps.length - 1].ra, som: +ps[0].som || 0, gio: ps.reduce((n, c) => n + (+c.gio || 0), 0) || 0 };
   }
   const L = HS && HS.lich, ca = L && L.ca; if (!ca || !ca.vao) return null;
   const dw = isoDowW(ngay); if (Array.isArray(L.tuan) && L.tuan.length && !L.tuan.includes(dw)) return null;
   const ng = ca.ngay && ca.ngay[dw], som = +ca.som && (!Array.isArray(ca.som_ngay) || !ca.som_ngay.length || ca.som_ngay.includes(dw)) ? +ca.som : 0;
-  return { vao: ng ? ng.vao : ca.vao, ra: ng ? ng.ra : ca.ra, som };
+  return { vao: ng ? ng.vao : ca.vao, ra: ng ? ng.ra : ca.ra, som, gio: +(ng && ng.gio || ca.gio) || 0 };
 }
 async function xmChoDuyet(db, by, me) {
   const pend = (await db.prepare("SELECT x.so, x.ma, n.ten, n.pb, x.ngay, x.kieu, x.gio, x.phut, x.ly_do, x.tao, x.trang_thai, x.nguoi_duyet, x.ngay_duyet, x.ly_do_tc, x.duyet_ma FROM xin_muon x LEFT JOIN nv n ON n.ma = x.ma WHERE x.trang_thai IN ('Chờ duyệt','Đang chờ duyệt') AND x.ma != ? ORDER BY x.ngay LIMIT 400").bind(me).all()).results;
@@ -262,11 +262,11 @@ const WEEKEND_DUTY_TYPE = 'Đăng ký trực Chủ nhật & nghỉ bù Thứ 7';
 const OWN_REQ_LOCK_MESSAGE = 'Đơn đang duyệt hoặc đã duyệt, không thể sửa hoặc hủy.';
 function requestText(raw) {
   const s = String(raw || '');
-  const empty = { ly_do: s, buoi: '', anh: [], ngayTrucCN: '', ngayNghiBuT7: '', checkin: null, dk: null, approval: null, approvalChain: [], currentStep: 0, totalSteps: 0, currentApproverId: '', approvalHistory: [] };
+  const empty = { ly_do: s, buoi: '', anh: [], ngayTrucCN: '', ngayNghiBuT7: '', checkin: null, dk: null, approval: null, approvalChain: [], currentStep: 0, totalSteps: 0, currentApproverId: '', approvalHistory: [], phep_tru: null, phep_bu_phut: null };
   if (s.indexOf(REQ_META_PREFIX) !== 0) return empty;
   try {
     const x = JSON.parse(s.slice(REQ_META_PREFIX.length)), a = x.approval && typeof x.approval === 'object' ? x.approval : null, dk = x.dk && typeof x.dk === 'object' && !Array.isArray(x.dk) ? x.dk : null;
-    return { ly_do: String(x.r || ''), buoi: String(x.b || ''), anh: Array.isArray(x.a) ? x.a : [], ngayTrucCN: String(x.ngayTrucCN || ''), ngayNghiBuT7: String(x.ngayNghiBuT7 || ''), checkin: x.checkin && typeof x.checkin === 'object' ? x.checkin : null, dk, approval: a, approvalChain: a && Array.isArray(a.chain) ? a.chain : [], currentStep: a ? +a.currentStep || 0 : 0, totalSteps: a ? +a.totalSteps || 0 : 0, currentApproverId: a ? String(a.currentApproverId || '') : '', approvalHistory: a && Array.isArray(a.approvalHistory) ? a.approvalHistory : [] };
+    return { ly_do: String(x.r || ''), buoi: String(x.b || ''), anh: Array.isArray(x.a) ? x.a : [], ngayTrucCN: String(x.ngayTrucCN || ''), ngayNghiBuT7: String(x.ngayNghiBuT7 || ''), checkin: x.checkin && typeof x.checkin === 'object' ? x.checkin : null, dk, approval: a, approvalChain: a && Array.isArray(a.chain) ? a.chain : [], currentStep: a ? +a.currentStep || 0 : 0, totalSteps: a ? +a.totalSteps || 0 : 0, currentApproverId: a ? String(a.currentApproverId || '') : '', approvalHistory: a && Array.isArray(a.approvalHistory) ? a.approvalHistory : [], phep_tru: Number.isFinite(+x.phep_tru) ? Math.max(0, +x.phep_tru) : null, phep_bu_phut: Number.isFinite(+x.phep_bu_phut) ? Math.max(0, Math.round(+x.phep_bu_phut)) : null };
   } catch (e) { return empty; }
 }
 function canModifyOwnReq(d) {
@@ -282,13 +282,14 @@ function requestPhotos(value) {
   for (const x of value) { const v = String(x || ''); if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(v) || v.length > 600000) return null; out.push(v); }
   return out;
 }
-function requestTextPack(reason, buoi, photos, dates, approval, checkin, dk) {
+function requestTextPack(reason, buoi, photos, dates, approval, checkin, dk, leave) {
   const a = requestPhotos(photos); if (!a) return null;
   const r = String(reason || '').trim().slice(0, 300), b = ['sang', 'chieu'].includes(String(buoi || '')) ? String(buoi) : '';
   const ngayTrucCN = String(dates && dates.ngayTrucCN || ''), ngayNghiBuT7 = String(dates && dates.ngayNghiBuT7 || '');
   const ci = checkin && typeof checkin === 'object' ? checkin : null;
-  if (!b && !a.length && !ngayTrucCN && !ngayNghiBuT7 && !approval && !ci && !dk) return r;
-  const packed = REQ_META_PREFIX + JSON.stringify({ r, b, a, ngayTrucCN, ngayNghiBuT7, ...(ci ? { checkin: ci } : {}), ...(dk ? { dk } : {}), ...(approval ? { approval } : {}) }); return packed.length <= 1700000 ? packed : null;
+  const lm = leave && typeof leave === 'object' && (leave.phep_tru != null || leave.phep_bu_phut != null) ? { phep_tru: Math.max(0, +leave.phep_tru || 0), phep_bu_phut: Math.max(0, Math.round(+leave.phep_bu_phut || 0)) } : null;
+  if (!b && !a.length && !ngayTrucCN && !ngayNghiBuT7 && !approval && !ci && !dk && !lm) return r;
+  const packed = REQ_META_PREFIX + JSON.stringify({ r, b, a, ngayTrucCN, ngayNghiBuT7, ...(ci ? { checkin: ci } : {}), ...(dk ? { dk } : {}), ...(approval ? { approval } : {}), ...(lm || {}) }); return packed.length <= 1700000 ? packed : null;
 }
 function activeApprovalChain(by, ma) {
   return nguoiDuyet(by, ma).slice(0, 5).map(id => ({ approverId: id, approverName: by[id].ten || id }));
@@ -303,6 +304,56 @@ function weekendDutyDates(d) {
   return ISO_RE.test(ngayTrucCN) && ISO_RE.test(ngayNghiBuT7) && isoDowW(ngayTrucCN) === 0 && isoDowW(ngayNghiBuT7) === 6 ? { ngayTrucCN, ngayNghiBuT7 } : null;
 }
 function xmTypeName(k) { return ({ muon: 'Đi muộn', som: 'Về sớm', cong_sang: 'Công tác sáng', cong_chieu: 'Công tác chiều', di_cong_tac: 'Đi công tác', cong_tac: 'Đi công tác', di_cong: 'Đi công tác', cong: 'Đi công tác' })[k] || 'Đơn đi muộn, về sớm, công tác'; }
+function xmLeaveType(k) { return k === 'muon' || k === 'som'; }
+function xmLeaveStored(row) { const m = requestText(row && row.ly_do); return xmLeaveType(row && row.kieu) && m.phep_tru !== null && m.phep_bu_phut !== null ? { phep_tru: m.phep_tru, phep_bu_phut: m.phep_bu_phut } : null; }
+function xmFullHours(ca) { return ca && +ca.gio > 0 ? +ca.gio : 8; }
+function leaveRound4(v) { return +((Math.max(0, +v || 0)).toFixed(4)); }
+function leaveQuotaApi(q) {
+  if (!q || typeof q !== 'object') return q;
+  const out = { ...q };
+  for (const k of ['tong', 'con', 'da', 'cho', 'total', 'left', 'used', 'wait']) if (Object.prototype.hasOwnProperty.call(out, k)) out[k] = (Math.round((Number(out[k]) || 0) * 100) / 100).toFixed(2);
+  if (out.ton != null) out.ton = (Math.round((Number(out.ton) || 0) * 100) / 100).toFixed(2);
+  return out;
+}
+async function xmApplyLeaveQuota(db, cfg, demo, row, now) {
+  if (!xmLeaveType(row && row.kieu)) return null;
+  const stored = xmLeaveStored(row); if (stored) return stored;
+  const phut = Math.max(0, Math.round(+row.phut || 0)), HS = await hsOf(db, row.ma, demo), ca = await caNgay(db, cfg, HS, row.ma, String(row.ngay || '')), fullHours = xmFullHours(ca), neededDays = phut > 0 ? phut / 60 / fullHours : 0;
+  let deductedDays = 0;
+  if (HS && HS.qp) {
+    const q = HS.qp = { ...HS.qp }, current = q.con != null ? +q.con : q.left != null ? +q.left : (+q.tong || +q.total || 0) - (+q.da || +q.used || 0), rem = Math.max(0, Number.isFinite(current) ? current : 0);
+    deductedDays = Math.min(rem, neededDays);
+    q.con = leaveRound4(rem - deductedDays);
+    if (String(row.ngay || '') <= isoVN(now)) q.da = leaveRound4((+q.da || +q.used || 0) + deductedDays);
+    if (Object.prototype.hasOwnProperty.call(q, 'left')) q.left = q.con;
+    if (Object.prototype.hasOwnProperty.call(q, 'used')) q.used = q.da;
+    if (Object.prototype.hasOwnProperty.call(q, 'wait')) q.wait = q.cho || 0;
+    const { at, ...data } = HS;
+    await db.prepare('INSERT INTO ho_so (ma, du_lieu, at) VALUES (?, ?, ?) ON CONFLICT(ma) DO UPDATE SET du_lieu = excluded.du_lieu, at = excluded.at').bind(row.ma, JSON.stringify(data), now).run();
+  }
+  const meta = { phep_tru: +deductedDays.toFixed(4), phep_bu_phut: neededDays > 0 ? Math.round((deductedDays / neededDays) * phut) : 0 }, old = requestText(row.ly_do), packed = requestTextPack(old.ly_do, old.buoi, old.anh, { ngayTrucCN: old.ngayTrucCN, ngayNghiBuT7: old.ngayNghiBuT7 }, old.approval, old.checkin, old.dk, meta);
+  if (packed == null) throw new Error('Không lưu được metadata phép năm của đơn ' + row.so);
+  await db.prepare('UPDATE xin_muon SET ly_do = ?, cap_nhat = ? WHERE so = ?').bind(packed, now, row.so).run();
+  return { ...meta, packed };
+}
+async function xmRefundLeaveQuota(db, cfg, demo, row, now) {
+  const stored = xmLeaveStored(row); if (!stored) return { packed: row && row.ly_do || '' };
+  const HS = await hsOf(db, row.ma, demo);
+  if (HS && HS.qp) {
+    const q = HS.qp = { ...HS.qp }, current = q.con != null ? +q.con : q.left != null ? +q.left : (+q.tong || +q.total || 0) - (+q.da || +q.used || 0);
+    q.con = leaveRound4(current + stored.phep_tru);
+    if (String(row.ngay || '') <= isoVN(now)) q.da = leaveRound4(Math.max(0, (+q.da || +q.used || 0) - stored.phep_tru));
+    if (Object.prototype.hasOwnProperty.call(q, 'left')) q.left = q.con;
+    if (Object.prototype.hasOwnProperty.call(q, 'used')) q.used = q.da;
+    if (Object.prototype.hasOwnProperty.call(q, 'wait')) q.wait = q.cho || 0;
+    const { at, ...data } = HS;
+    await db.prepare('INSERT INTO ho_so (ma, du_lieu, at) VALUES (?, ?, ?) ON CONFLICT(ma) DO UPDATE SET du_lieu = excluded.du_lieu, at = excluded.at').bind(row.ma, JSON.stringify(data), now).run();
+  }
+  const old = requestText(row.ly_do), packed = requestTextPack(old.ly_do, old.buoi, old.anh, { ngayTrucCN: old.ngayTrucCN, ngayNghiBuT7: old.ngayNghiBuT7 }, old.approval, old.checkin, old.dk);
+  if (packed == null) throw new Error('Không xóa được metadata phép năm của đơn ' + row.so);
+  await db.prepare('UPDATE xin_muon SET ly_do = ?, cap_nhat = ? WHERE so = ?').bind(packed, now, row.so).run();
+  return { ...stored, packed };
+}
 async function requestNotice(db, cfg, origin, demo, recipients, title, content, so, req, now) {
   const ids = [...new Set((recipients || []).filter(Boolean).map(String))]; if (!ids.length) return;
   const BY = await hsLite(db, demo), groups = new Map();
@@ -364,15 +415,20 @@ async function advanceRequestApproval(db, cfg, origin, req, now, demo, so, actor
   const final = approve && step >= approval.totalSteps;
   let next = { ...approval, approvalHistory: history };
   if (approve && !final) { next.currentStep = step + 1; next.currentApproverId = approval.chain[step].approverId; }
-  const oldMeta = requestText(row.ly_do), packed = requestTextPack(oldMeta.ly_do, oldMeta.buoi, oldMeta.anh, { ngayTrucCN: oldMeta.ngayTrucCN, ngayNghiBuT7: oldMeta.ngayNghiBuT7 }, next, oldMeta.checkin, oldMeta.dk);
+  const oldMeta = requestText(row.ly_do), packed = requestTextPack(oldMeta.ly_do, oldMeta.buoi, oldMeta.anh, { ngayTrucCN: oldMeta.ngayTrucCN, ngayNghiBuT7: oldMeta.ngayNghiBuT7 }, next, oldMeta.checkin, oldMeta.dk, xmLeaveStored(row));
   const status = !approve ? 'Từ chối' : final ? 'Đã duyệt' : 'Đang chờ duyệt';
   const nguoi = history.map(x => x.approverName).join(', ').slice(0, 80), at = approve && !final ? null : isoVN(now), lyDo = approve ? null : String(reason || '').slice(0, 300);
   const target = approve && !final ? next.currentApproverId : '';
   const res = await db.prepare('UPDATE ' + table + ' SET trang_thai = ?, nguoi_duyet = ?, duyet_ma = ?, ngay_duyet = ?, ly_do_tc = ?, ly_do = ?, cap_nhat = ? WHERE so = ? AND trang_thai IN (\'Chờ duyệt\', \'Đang chờ duyệt\') AND COALESCE(ly_do, \'\') = ? AND COALESCE(duyet_ma, \'\') = COALESCE(?, \'\')')
     .bind(status, nguoi, target || null, at, lyDo, packed, now, row.so, row.ly_do || '', row.duyet_ma || '').run();
   if (!res.meta.changes) return { ok: false, loi: 'Đơn vừa được cấp duyệt khác xử lý.' };
+  let responseRow = { ...row, ly_do: packed, trang_thai: status, duyet_ma: target || null };
+  if (!approve && xm && xmLeaveStored(responseRow)) { const refunded = await xmRefundLeaveQuota(db, cfg, demo, responseRow, now); responseRow = { ...responseRow, ly_do: refunded.packed }; }
   if (final) {
-    if (xm) { await ccPersistApprovedDay(db, cfg, row.ma, row.ngay, demo).catch(e => console.error('ccPersistApprovedDay', e)); await ccCalcQueue(db, cfg, new Set(ccReqMonths(row.ngay, row.ngay))); }
+    if (xm) {
+      if (xmLeaveType(row.kieu)) { const applied = await xmApplyLeaveQuota(db, cfg, demo, responseRow, now); if (applied) responseRow = { ...responseRow, ly_do: applied.packed }; }
+      await ccPersistApprovedDay(db, cfg, row.ma, row.ngay, demo).catch(e => console.error('ccPersistApprovedDay', e)); await ccCalcQueue(db, cfg, new Set(ccReqMonths(row.ngay, row.ngay)));
+    }
     else if (!requestText(row.ly_do).dk) {
       const pair = row.loai === WEEKEND_DUTY_TYPE ? weekendDutyDates(row) : null, from = pair ? (pair.ngayNghiBuT7 < pair.ngayTrucCN ? pair.ngayNghiBuT7 : pair.ngayTrucCN) : row.tu, den = pair ? (pair.ngayNghiBuT7 > pair.ngayTrucCN ? pair.ngayNghiBuT7 : pair.ngayTrucCN) : row.den || row.tu;
       if (pair) for (const d of [pair.ngayNghiBuT7, pair.ngayTrucCN]) await ccPersistApprovedDay(db, cfg, row.ma, d, demo).catch(e => console.error('ccPersistApprovedDay', e));
@@ -385,7 +441,8 @@ async function advanceRequestApproval(db, cfg, origin, req, now, demo, so, actor
   const body = String(date || '').slice(8, 10) + '/' + String(date || '').slice(5, 7) + ' · Cấp ' + step + ': ' + approverName + (approve && !final ? ' · đang chờ Cấp ' + next.currentStep + ': ' + next.chain[next.currentStep - 1].approverName : lyDo ? ': ' + lyDo : '');
   const notify = [row.ma]; if (approve && !final) notify.push(next.currentApproverId);
   later(req, requestNotice(db, cfg, origin, demo, notify, title, body, row.so, req, now));
-  return { ok: true, trang_thai: status, nguoi_duyet: nguoi, ngay_duyet: at, ly_do_tc: lyDo, duyet_ma: target || null, ...approvalFields({ ...row, ly_do: packed, duyet_ma: target || null }, by) };
+  const responseMeta = requestText(responseRow.ly_do);
+  return { ok: true, trang_thai: status, nguoi_duyet: nguoi, ngay_duyet: at, ly_do_tc: lyDo, duyet_ma: target || null, phep_tru: responseMeta.phep_tru, phep_bu_phut: responseMeta.phep_bu_phut, ...approvalFields(responseRow, by) };
 }
 // dùng chung cho /api/sync/* (bản công ty) và /api/demo/* (bản thử, chỉ công ty mẫu)
 async function vbTbApi(r, db, cfg, body, url, req, now, demo, jc, ctyOk) {
@@ -703,11 +760,12 @@ async function ccPersistApprovedDay(db, cfg, ma, iso, demo) {
   if (!data.suaTay) data.suaTay = {};
   const start = Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) - VN, punches = (await punchesBetween(db, start, start + 864e5)).filter(x => x.ma === ma && !x.huy).sort((a, b) => a.t - b.t);
   const first = punches.find(x => x.loai === 'vao'), last = punches.slice().reverse().find(x => x.loai === 'ra'), tin = first ? vnHM(first.t) : '', tout = last ? vnHM(last.t) : '', both = !!(tin && tout);
-  const HS = await hsOf(db, ma, demo), ca = await caNgay(db, cfg, HS, ma, iso), base = sundayDuty ? { vao: '09:00', ra: '17:00', som: 0 } : ca || { vao: '08:30', ra: '17:30', som: 0 };
+  const HS = await hsOf(db, ma, demo), ca = await caNgay(db, cfg, HS, ma, iso), base = sundayDuty ? { vao: '09:00', ra: '17:00', som: 0, gio: 8 } : ca || { vao: '08:30', ra: '17:30', som: 0, gio: 8 }, fullHours = xmFullHours(base), fullMinutes = fullHours * 60;
   let ti = hm2min(tin), to = hm2min(tout), plannedIn = hm2min(base.vao), plannedOut = hm2min(base.ra), overnight = plannedIn !== null && plannedOut !== null && plannedOut <= plannedIn, shiftIn = plannedIn - (+base.som || 0), shiftOut = plannedOut;
   if (overnight) shiftOut += 1440;
   if (ti !== null && overnight && ti < plannedIn - 360) ti += 1440; if (to !== null && ti !== null && to < ti) to += 1440;
-  const reqs = (await db.prepare("SELECT kieu, phut FROM xin_muon WHERE ma = ? AND ngay = ? AND trang_thai = 'Đã duyệt'").bind(ma, iso).all()).results;
+  const reqs = (await db.prepare("SELECT so, kieu, phut, ly_do FROM xin_muon WHERE ma = ? AND ngay = ? AND trang_thai = 'Đã duyệt'").bind(ma, iso).all()).results;
+  for (const x of reqs) if (xmLeaveType(x.kieu)) { const applied = await xmApplyLeaveQuota(db, cfg, demo, { ...x, ma, ngay: iso }, Date.now()); if (applied) { x.phep_tru = applied.phep_tru; x.phep_bu_phut = applied.phep_bu_phut; } }
   const leaves = (await db.prepare("SELECT loai, tu, den, ly_do FROM don WHERE ma = ? AND trang_thai = 'Đã duyệt' AND tu <= ? AND den >= ?").bind(ma, iso, iso).all()).results.filter(x => x.loai !== WEEKEND_DUTY_TYPE);
   const fullTrip = leaves.some(x => /đi công tác/i.test(x.loai || '') && !/nửa ngày/i.test(x.loai || '')) || reqs.some(x => ['di_cong_tac', 'cong_tac', 'di_cong', 'cong'].includes(x.kieu));
   const halfTrips = reqs.filter(x => x.kieu === 'cong_sang' || x.kieu === 'cong_chieu').length;
@@ -719,7 +777,8 @@ async function ccPersistApprovedDay(db, cfg, ma, iso, demo) {
   let late = both && activeIn !== null ? Math.max(0, ti - activeIn) : 0, early = both && activeOut !== null ? Math.max(0, activeOut - to) : 0, approved = 0;
   if (sundayDuty) { late = 0; early = 0; }
   if (both) for (const x of reqs) if (x.kieu === 'muon' || x.kieu === 'som') { const actual = x.kieu === 'muon' ? late : early, allowed = x.phut == null ? actual : Math.max(0, +x.phut || 0); approved += Math.min(actual, allowed); if (x.kieu === 'muon') late = Math.max(0, late - allowed); else early = Math.max(0, early - allowed); }
-  let raw = both ? (sundayDuty ? Math.max(0, to - ti) : Math.max(0, to - ti - Math.max(0, Math.min(to, 780) - Math.max(ti, 720)))) : 0, minutes = Math.max(0, raw + approved); minutes = sundayDuty ? Math.min(480, minutes >= 475 ? 480 : minutes) : minutes >= 475 ? 480 : minutes;
+  let raw = both ? (sundayDuty ? Math.max(0, to - ti) : Math.max(0, to - ti - Math.max(0, Math.min(to, 780) - Math.max(ti, 720)))) : 0, compensatedMins = both ? reqs.filter(x => xmLeaveType(x.kieu)).reduce((n, x) => n + Math.max(0, +x.phep_bu_phut || 0), 0) : 0, minutes = Math.max(0, raw + compensatedMins);
+  minutes = reqs.some(x => xmLeaveType(x.kieu)) ? Math.min(fullMinutes, minutes) : sundayDuty ? Math.min(480, minutes >= 475 ? 480 : minutes) : minutes >= 475 ? 480 : minutes;
   let ng = data.ngay || (data.ngay = {}), ct = data.ct || (data.ct = {}), old = Array.isArray(ct[dd]) ? ct[dd].slice() : [], cell = old.slice(); while (cell.length < 16) cell.push(null);
   const oldType = cell[12] || '', oldWork = oldType === 'work' ? (+cell[8] || 0) : 0, oldPaid = oldType === 'paid' ? (+cell[9] || 0) : 0, oldHol = oldType === 'hol' ? (+cell[9] || 0) : 0, oldBh = oldType === 'bh' ? (+cell[10] || 0) : 0, oldUnpaid = oldType === 'unpaid' ? (+cell[11] || 0) : 0, oldHours = +cell[4] || 0, oldOt = cell[6] == null ? (+cell[5] || 0) : (+cell[6] || 0), oldOtRaw = +cell[5] || 0, oldOtWait = !!cell[7];
   let code = '', type = 'work', worked = 0, ratio = 0, paid = 0, bh = 0, unpaid = 0;
@@ -736,9 +795,9 @@ async function ccPersistApprovedDay(db, cfg, ma, iso, demo) {
   } else if (compSaturday && !punches.length && !fullLeave && !halfLeave && !oldHol && String(ng[dd] || '').toUpperCase() !== 'L') {
     code = ''; type = 'off';
   } else if (sundayDuty && oldType !== 'hol' && String(ng[dd] || '').toUpperCase() !== 'L') {
-    type = 'work'; if (both) { worked = minutes; ratio = worked / 480; code = worked >= 475 ? 'X' : worked ? 'X/2' : '?'; } else code = '?';
+    type = 'work'; if (both) { worked = minutes; ratio = worked / fullMinutes; code = worked >= fullMinutes - 5 ? 'X' : worked ? 'X/2' : '?'; } else code = '?';
   } else if (both) {
-    worked = minutes; ratio = worked / 480; code = ng[dd] || 'X';
+    worked = minutes; ratio = worked / fullMinutes; code = ng[dd] || 'X';
   } else return false;
   cell[0] = tin; cell[1] = tout; cell[2] = late > 5 ? late : 0; cell[3] = early > 5 ? early : 0; cell[4] = worked ? Number((worked / 60).toFixed(2)) : 0;
   if (sundayDuty && type === 'work' && oldType !== 'hol' && String(ng[dd] || '').toUpperCase() !== 'L') { cell[5] = 0; cell[6] = 0; cell[7] = 0; }
@@ -1391,25 +1450,28 @@ async function api(req, env, url) {
     }
     if (r === 'xin-muon') return jc({ ok: true, list: (await db.prepare('SELECT * FROM xin_muon ORDER BY tao DESC LIMIT 300').all()).results.filter(x => demoFind(x.ma)).map(x => ({ ...x, ...requestText(x.ly_do) })) }); // 16/11
     if (r === 'xm-cap-nhat' && req.method === 'POST') {
-      const list = Array.isArray(body.list) ? body.list.slice(0, 1000) : [], st = [], bao = [], months = new Set(), mark = d => ccReqMonths(d, d).forEach(m => months.add(m));
+      const list = Array.isArray(body.list) ? body.list.slice(0, 1000) : [], st = [], bao = [], apply = [], months = new Set(), mark = d => ccReqMonths(d, d).forEach(m => months.add(m));
       for (const x of list) {
         const so = String(x.so || ''); if (!so) continue;
         const o = await db.prepare('SELECT * FROM xin_muon WHERE so = ?').bind(so).first();
-        if (x.xoa) { if (o && !demoFind(o.ma)) continue; mark(o ? o.ngay : x.ngay); st.push(db.prepare('DELETE FROM xin_muon WHERE so = ?').bind(so)); continue; }
+        if (x.xoa) { if (o && !demoFind(o.ma)) continue; if (o && o.trang_thai === 'Đã duyệt') await xmRefundLeaveQuota(db, cfg, true, o, now); mark(o ? o.ngay : x.ngay); st.push(db.prepare('DELETE FROM xin_muon WHERE so = ?').bind(so)); continue; }
         if (!o || !demoFind(o.ma)) continue;
         if (x.sua) {
-          const kieu = ['muon', 'som', 'cong_sang', 'cong_chieu'].includes(String(x.kieu || '')) ? String(x.kieu) : o.kieu, ngay = String(x.ngay || o.ngay), old = requestText(o.ly_do), anh = Array.isArray(x.anh) && x.anh.length ? x.anh : old.anh, ly = requestTextPack(x.ly_do == null ? old.ly_do : x.ly_do, '', anh, null, old.approval, old.checkin);
+          const kieu = ['muon', 'som', 'cong_sang', 'cong_chieu'].includes(String(x.kieu || '')) ? String(x.kieu) : o.kieu, ngay = String(x.ngay || o.ngay), old0 = requestText(o.ly_do), old = o.trang_thai === 'Đã duyệt' ? { ...old0, phep_tru: null, phep_bu_phut: null } : old0, anh = Array.isArray(x.anh) && x.anh.length ? x.anh : old.anh, ly = requestTextPack(x.ly_do == null ? old.ly_do : x.ly_do, '', anh, null, old.approval, old.checkin, old.dk);
           const gio = ['muon', 'som'].includes(kieu) ? String(x.gio || o.gio || '') : '';
           if (!/^\d{4}-\d{2}-\d{2}$/.test(ngay) || (['muon', 'som'].includes(kieu) && !/^\d{2}:\d{2}$/.test(gio)) || ly == null) continue;
-          mark(o.ngay); mark(ngay);
-          st.push(db.prepare('UPDATE xin_muon SET ngay = ?, kieu = ?, gio = ?, phut = ?, ly_do = ?, cap_nhat = ? WHERE so = ?').bind(ngay, kieu, gio || null, x.phut == null ? o.phut : Number(x.phut) || null, ly, now, so)); continue;
+          if (o.trang_thai === 'Đã duyệt') await xmRefundLeaveQuota(db, cfg, true, o, now); mark(o.ngay); mark(ngay);
+          st.push(db.prepare('UPDATE xin_muon SET ngay = ?, kieu = ?, gio = ?, phut = ?, ly_do = ?, cap_nhat = ? WHERE so = ?').bind(ngay, kieu, gio || null, x.phut == null ? o.phut : Number(x.phut) || null, ly, now, so)); if (o.trang_thai === 'Đã duyệt' && xmLeaveType(kieu)) apply.push({ ...o, kieu, ngay, phut: x.phut == null ? o.phut : Number(x.phut) || null, ly_do: ly }); continue;
         }
         if (!['Đã duyệt', 'Từ chối', 'Chờ duyệt', 'Đang chờ duyệt', 'Đã hủy'].includes(x.trang_thai)) continue;
         mark(o.ngay);
+        if (o.trang_thai === 'Đã duyệt' && x.trang_thai !== 'Đã duyệt') await xmRefundLeaveQuota(db, cfg, true, o, now);
         st.push(db.prepare('UPDATE xin_muon SET trang_thai = ?, nguoi_duyet = ?, ngay_duyet = ?, ly_do_tc = ?, cap_nhat = ? WHERE so = ?').bind(x.trang_thai, String(x.nguoi_duyet || '').slice(0, 80), String(x.ngay_duyet || ''), String(x.ly_do_tc || '').slice(0, 300), now, so));
+        if (x.trang_thai === 'Đã duyệt' && xmLeaveType(o.kieu) && !xmLeaveStored(o)) apply.push(o);
         if (o.trang_thai === 'Chờ duyệt' && x.trang_thai !== 'Chờ duyệt') bao.push({ ma: o.ma, so, t: 'Đơn ' + xmTypeName(o.kieu) + ' ' + (x.trang_thai === 'Đã duyệt' ? 'đã được duyệt' : 'bị từ chối'), b: o.ngay.slice(8) + '/' + o.ngay.slice(5, 7) + ' · ' + String(x.nguoi_duyet || '') + (x.ly_do_tc ? ': ' + x.ly_do_tc : '') });
       }
       if (st.length) await db.batch(st);
+      for (const row of apply) await xmApplyLeaveQuota(db, cfg, true, row, now);
       await ccCalcQueue(db, cfg, months);
       if (bao.length) later(req, Promise.all(bao.map(b => requestNotice(db, cfg, url.origin, true, [b.ma], b.t, b.b, b.so, req, now))));
       return jc({ ok: true, n: st.length });
@@ -1586,25 +1648,28 @@ async function api(req, env, url) {
     { const vt = await bcApi(r, db, cfg, body, url, req, now, false, jc, c => !!c); if (vt) return vt; } // 16/11 13:29: gửi báo cáo định kỳ
     if (r === 'xin-muon') return jc({ ok: true, list: (await db.prepare('SELECT * FROM xin_muon WHERE ngay >= ? ORDER BY tao').bind(String(url.searchParams.get('tu') || '2000-01-01')).all()).results.map(x => ({ ...x, ...requestText(x.ly_do) })) }); // 16/11
     if (r === 'xm-cap-nhat' && req.method === 'POST') {
-      const list = Array.isArray(body.list) ? body.list.slice(0, 1000) : [], st = [], bao = [], months = new Set(), mark = d => ccReqMonths(d, d).forEach(m => months.add(m));
+      const list = Array.isArray(body.list) ? body.list.slice(0, 1000) : [], st = [], bao = [], apply = [], months = new Set(), mark = d => ccReqMonths(d, d).forEach(m => months.add(m));
       for (const x of list) {
         const so = String(x.so || ''); if (!so) continue;
         const o = await db.prepare('SELECT * FROM xin_muon WHERE so = ?').bind(so).first();
-        if (x.xoa) { mark(o ? o.ngay : x.ngay); st.push(db.prepare('DELETE FROM xin_muon WHERE so = ?').bind(so)); continue; }
+        if (x.xoa) { if (o && o.trang_thai === 'Đã duyệt') await xmRefundLeaveQuota(db, cfg, false, o, now); mark(o ? o.ngay : x.ngay); st.push(db.prepare('DELETE FROM xin_muon WHERE so = ?').bind(so)); continue; }
         if (!o) continue;
         if (x.sua) {
-          const kieu = ['muon', 'som', 'cong_sang', 'cong_chieu'].includes(String(x.kieu || '')) ? String(x.kieu) : o.kieu, ngay = String(x.ngay || o.ngay), old = requestText(o.ly_do), anh = Array.isArray(x.anh) && x.anh.length ? x.anh : old.anh, ly = requestTextPack(x.ly_do == null ? old.ly_do : x.ly_do, '', anh, null, old.approval, old.checkin);
+          const kieu = ['muon', 'som', 'cong_sang', 'cong_chieu'].includes(String(x.kieu || '')) ? String(x.kieu) : o.kieu, ngay = String(x.ngay || o.ngay), old0 = requestText(o.ly_do), old = o.trang_thai === 'Đã duyệt' ? { ...old0, phep_tru: null, phep_bu_phut: null } : old0, anh = Array.isArray(x.anh) && x.anh.length ? x.anh : old.anh, ly = requestTextPack(x.ly_do == null ? old.ly_do : x.ly_do, '', anh, null, old.approval, old.checkin, old.dk);
           const gio = ['muon', 'som'].includes(kieu) ? String(x.gio || o.gio || '') : '';
           if (!/^\d{4}-\d{2}-\d{2}$/.test(ngay) || (['muon', 'som'].includes(kieu) && !/^\d{2}:\d{2}$/.test(gio)) || ly == null) continue;
-          mark(o.ngay); mark(ngay);
-          st.push(db.prepare('UPDATE xin_muon SET ngay = ?, kieu = ?, gio = ?, phut = ?, ly_do = ?, cap_nhat = ? WHERE so = ?').bind(ngay, kieu, gio || null, x.phut == null ? o.phut : Number(x.phut) || null, ly, now, so)); continue;
+          if (o.trang_thai === 'Đã duyệt') await xmRefundLeaveQuota(db, cfg, false, o, now); mark(o.ngay); mark(ngay);
+          st.push(db.prepare('UPDATE xin_muon SET ngay = ?, kieu = ?, gio = ?, phut = ?, ly_do = ?, cap_nhat = ? WHERE so = ?').bind(ngay, kieu, gio || null, x.phut == null ? o.phut : Number(x.phut) || null, ly, now, so)); if (o.trang_thai === 'Đã duyệt' && xmLeaveType(kieu)) apply.push({ ...o, kieu, ngay, phut: x.phut == null ? o.phut : Number(x.phut) || null, ly_do: ly }); continue;
         }
         if (!['Đã duyệt', 'Từ chối', 'Chờ duyệt', 'Đang chờ duyệt', 'Đã hủy'].includes(x.trang_thai)) continue;
         mark(o.ngay);
+        if (o.trang_thai === 'Đã duyệt' && x.trang_thai !== 'Đã duyệt') await xmRefundLeaveQuota(db, cfg, false, o, now);
         st.push(db.prepare('UPDATE xin_muon SET trang_thai = ?, nguoi_duyet = ?, ngay_duyet = ?, ly_do_tc = ?, cap_nhat = ? WHERE so = ?').bind(x.trang_thai, String(x.nguoi_duyet || '').slice(0, 80), String(x.ngay_duyet || ''), String(x.ly_do_tc || '').slice(0, 300), now, so));
+        if (x.trang_thai === 'Đã duyệt' && xmLeaveType(o.kieu) && !xmLeaveStored(o)) apply.push(o);
         if (o.trang_thai === 'Chờ duyệt' && x.trang_thai !== 'Chờ duyệt') bao.push({ ma: o.ma, so, t: 'Đơn ' + xmTypeName(o.kieu) + ' ' + (x.trang_thai === 'Đã duyệt' ? 'đã được duyệt' : 'bị từ chối'), b: o.ngay.slice(8) + '/' + o.ngay.slice(5, 7) + ' · ' + String(x.nguoi_duyet || '') + (x.ly_do_tc ? ': ' + x.ly_do_tc : '') });
       }
       if (st.length) await db.batch(st);
+      for (const row of apply) await xmApplyLeaveQuota(db, cfg, false, row, now);
       await ccCalcQueue(db, cfg, months);
       if (bao.length) later(req, Promise.all(bao.map(b => requestNotice(db, cfg, url.origin, false, [b.ma], b.t, b.b, b.so, req, now))));
       return jc({ ok: true, n: st.length });
@@ -1892,7 +1957,8 @@ async function api(req, env, url) {
       if (!row) return bad('Không tìm thấy đơn của bạn.');
       if (row.trang_thai === 'Đã hủy') return json({ ok: true, so: row.so });
       if (!canModifyOwnReq(row)) return bad(OWN_REQ_LOCK_MESSAGE);
-      const res = await db.prepare("UPDATE xin_muon SET trang_thai = 'Đã hủy', cap_nhat = ? WHERE so = ? AND ma = ? AND trang_thai = 'Chờ duyệt' AND COALESCE(ly_do, '') = ?").bind(now, row.so, s.nv.ma, row.ly_do || '').run();
+      const refund = await xmRefundLeaveQuota(db, cfg, demo, row, now);
+      const res = await db.prepare("UPDATE xin_muon SET trang_thai = 'Đã hủy', ly_do = ?, cap_nhat = ? WHERE so = ? AND ma = ? AND trang_thai = 'Chờ duyệt' AND COALESCE(ly_do, '') = ?").bind(refund.packed, now, row.so, s.nv.ma, row.ly_do || '').run();
       if (!res.meta.changes) return bad(OWN_REQ_LOCK_MESSAGE);
       return json({ ok: true, so: row.so });
     }
@@ -1905,11 +1971,11 @@ async function api(req, env, url) {
         const c = body.checkin, lat = Number(c.lat), lng = Number(c.lng), accuracy = Number(c.accuracy), at = Date.parse(String(c.checkedInAt || ''));
         if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180 || !Number.isFinite(accuracy) || accuracy < 0 || accuracy > 1000000 || !Number.isFinite(at)) return bad('Tọa độ GPS hoặc thời gian check-in không hợp lệ.');
         const checkin = { lat, lng, accuracy, address: String(c.address || '').trim().slice(0, 300) || lat.toFixed(6) + ', ' + lng.toFixed(6), checkedInAt: new Date(at).toISOString(), checkedInBy: s.nv.ma };
-        const packed = requestTextPack(old.ly_do, '', old.anh, null, old.approval, checkin); if (packed == null) return bad('Không lưu được thông tin check-in.');
+        const packed = requestTextPack(old.ly_do, '', old.anh, null, old.approval, checkin, old.dk, xmLeaveStored(x)); if (packed == null) return bad('Không lưu được thông tin check-in.');
         await db.prepare('UPDATE xin_muon SET ly_do = ?, cap_nhat = ? WHERE so = ? AND ma = ?').bind(packed, now, x.so, s.nv.ma).run(); return json({ ok: true });
       }
       const add = requestPhotos(body.anh); if (!add || !add.length || old.anh.length + add.length > 5) return bad('Chọn tối đa 5 ảnh JPEG đã nén cho mỗi đơn.');
-      const packed = requestTextPack(old.ly_do, '', old.anh.concat(add), null, old.approval, old.checkin); if (packed == null) return bad('Ảnh quá lớn. Chọn tối đa 5 ảnh, mỗi ảnh không quá 600 KB.');
+      const packed = requestTextPack(old.ly_do, '', old.anh.concat(add), null, old.approval, old.checkin, old.dk, xmLeaveStored(x)); if (packed == null) return bad('Ảnh quá lớn. Chọn tối đa 5 ảnh, mỗi ảnh không quá 600 KB.');
       await db.prepare('UPDATE xin_muon SET ly_do = ?, cap_nhat = ? WHERE so = ? AND ma = ?').bind(packed, now, x.so, s.nv.ma).run(); return json({ ok: true });
     }
     const editSo = String(body.edit_so || '').trim(); let editing = null, editMeta = null;
@@ -1946,7 +2012,7 @@ async function api(req, env, url) {
     if (!isTrip && X.max) { const c = await db.prepare("SELECT COUNT(*) AS n FROM xin_muon WHERE ma = ? AND substr(ngay, 1, 7) = ? AND kieu IN ('muon','som') AND so != ? AND trang_thai IN ('Chờ duyệt','Đang chờ duyệt','Đã duyệt')").bind(s.nv.ma, ngay.slice(0, 7), editSo).first(); if ((c.n || 0) >= X.max) return bad('Công ty cho gửi tối đa ' + X.max + ' đơn đi muộn, về sớm, công tác mỗi tháng. Tháng ' + (+ngay.slice(5, 7)) + ' bạn đã gửi đủ.'); }
     const BYd = await hsLite(db, demo), chain = activeApprovalChain(BYd, s.nv.ma), approval = editing ? (editMeta.approval || approvalOf(editing, BYd)) : newApprovalState(chain);
     if (!editing && !approval) return bad('Chưa có cấp duyệt nào được cấu hình cho phòng ban của bạn. Liên hệ quản trị viên để thiết lập người duyệt đơn.');
-    const packed = requestTextPack(ly, '', anh, null, approval, editMeta && editMeta.checkin, editMeta && editMeta.dk); if (packed == null) return bad('Ảnh quá lớn. Chọn tối đa 5 ảnh JPEG đã nén, mỗi ảnh không quá 600 KB.');
+    const packed = requestTextPack(ly, '', anh, null, approval, editMeta && editMeta.checkin, editMeta && editMeta.dk, editMeta && xmLeaveStored(editing)); if (packed == null) return bad('Ảnh quá lớn. Chọn tối đa 5 ảnh JPEG đã nén, mỗi ảnh không quá 600 KB.');
     if (editing) {
       const res = await db.prepare("UPDATE xin_muon SET ngay = ?, kieu = ?, gio = ?, phut = ?, ly_do = ?, cap_nhat = ? WHERE so = ? AND ma = ? AND trang_thai = 'Chờ duyệt' AND COALESCE(ly_do, '') = ?").bind(ngay, kieu, isTrip ? null : gio, phut, packed, now, editing.so, s.nv.ma, editing.ly_do || '').run();
       if (!res.meta.changes) return bad(OWN_REQ_LOCK_MESSAGE);
@@ -2021,7 +2087,7 @@ async function api(req, env, url) {
       o.cong = (await db.prepare('SELECT ym, du_lieu, chot, xn, xn_at, phan_hoi FROM cong WHERE ma = ? ORDER BY ym DESC LIMIT ' + (demo ? 6 : 3)).bind(s.nv.ma).all()).results.map(r => { const du_lieu = JSON.parse(r.du_lieu || '{}'); for (const dd of Object.keys(du_lieu.ngay || {})) if (String(du_lieu.ngay[dd]).toUpperCase() === 'P') du_lieu.ngay[dd] = 'PN'; return { ...r, du_lieu }; });
       const HS = await hsOf(db, s.nv.ma, demo); o.xm_cfg = xmCfgOf(HS, demo); // 16/11: đơn xin đi muộn / về sớm
       if (o.xm_cfg.on) o.xm = (await db.prepare('SELECT so, ngay, kieu, gio, phut, ly_do, tao, trang_thai, nguoi_duyet, duyet_ma, ngay_duyet, ly_do_tc FROM xin_muon WHERE ma = ? AND ngay >= ? ORDER BY ngay DESC, tao DESC LIMIT 30').bind(s.nv.ma, isoVN(now - 92 * 864e5)).all()).results.map(x => ({ ...x, ...requestText(x.ly_do), ...approvalFields(x, BY) }));
-      if (HS) { if (HS.qp && !hsHasOfficialHdl(HS, isoVN(now))) HS.qp = zeroAppQuota(HS.qp); HS.hop_dong = (HS.hop_dong || []).map(h => ({ ...h, html: h.html ? 1 : 0 })); o.hs = HS; o.kho = (await db.prepare('SELECT id, kho, ref, ten, loai, size, at FROM kho_file WHERE ma = ? ORDER BY at DESC LIMIT 200').bind(s.nv.ma).all()).results;
+      if (HS) { if (HS.qp && !hsHasOfficialHdl(HS, isoVN(now))) HS.qp = zeroAppQuota(HS.qp); HS.hop_dong = (HS.hop_dong || []).map(h => ({ ...h, html: h.html ? 1 : 0 })); o.hs = { ...HS, qp: leaveQuotaApi(HS.qp) }; o.kho = (await db.prepare('SELECT id, kho, ref, ten, loai, size, at FROM kho_file WHERE ma = ? ORDER BY at DESC LIMIT 200').bind(s.nv.ma).all()).results;
         if (demo && !o.kho.length) o.kho = demoScans(s.nv.ma, HS).map(x => ({ id: x.id, kho: x.kho, ref: x.ref, ten: x.ten, loai: 'image/svg+xml', size: 2400, at: now, mau: 1 })); }
       { const dt = await dtOfMa(db, s.nv.ma, demo); if (o.hs) delete o.hs.dt; if (dt && (dt.kh || []).length) { o.dt = dtForApp(dt); o.dt_kq = {}; (await db.prepare('SELECT kh, du_lieu, at FROM dt_kq WHERE ma = ?').bind(s.nv.ma).all()).results.forEach(r => { try { o.dt_kq[r.kh] = JSON.parse(r.du_lieu); } catch (e) { } }); } }
       { const hn = await hnOfMa(db, s.nv.ma, demo); if (o.hs) delete o.hs.hn; if (hn) { o.hn = hn; o.hn_xong = (await db.prepare('SELECT sid, x, at FROM hn_xong WHERE ma = ?').bind(s.nv.ma).all()).results; } }
@@ -2036,7 +2102,7 @@ async function api(req, env, url) {
         o.tb = (await db.prepare('SELECT id, cty, tieu_de, noi_dung, anh IS NOT NULL AS co_anh, popup, den, loai, ref, nguoi, at FROM tb ORDER BY at DESC LIMIT 300').all()).results.filter(r => tbHop(r, s.nv.ma, H2) && !(doc[r.id] && doc[r.id].xoa)).slice(0, 100).map(r => ({ id: r.id, tieu_de: r.tieu_de, noi_dung: r.noi_dung, co_anh: r.co_anh ? 1 : 0, popup: r.popup, loai: r.loai, ref: r.ref, nguoi: r.nguoi, at: r.at, doc_at: doc[r.id] ? doc[r.id].doc_at : null }));
         const vr = await db.prepare('SELECT du_lieu FROM vb WHERE cty = ?').bind(ctyV).first(); if (vr) { try { const V = JSON.parse(vr.du_lieu); V.ds = (V.ds || []).filter(x => x && x.tt !== 'Dự thảo'); o.vb = V; } catch (e) { } } }
       o.cty = (o.hs && o.hs.cty) || cfg.ten_cty; // 11/11 15:32: tên công ty của chính người đăng nhập (bản thử có 2 công ty mẫu)
-      if (demo) { const e = demoFind(s.nv.ma); if (e) { o.cty = e.cty; o.ho_so = { cty: e.cty, pb: e.pb, cd: e.cd, vao: e.vao, tt: e.tt, email: e.email, hd: e.hd, qp: e.qp, bl: e.bl }; if (o.ho_so.qp && !hsHasOfficialHdl(HS || e.hs || { hd: e.hd }, isoVN(now))) o.ho_so.qp = zeroAppQuota(o.ho_so.qp); o.don = o.don.concat(e.don.map(d => ({ ...d, mau: 1 }))).slice(0, 20);
+      if (demo) { const e = demoFind(s.nv.ma); if (e) { o.cty = e.cty; o.ho_so = { cty: e.cty, pb: e.pb, cd: e.cd, vao: e.vao, tt: e.tt, email: e.email, hd: e.hd, qp: e.qp, bl: e.bl }; if (o.ho_so.qp && !hsHasOfficialHdl(HS || e.hs || { hd: e.hd }, isoVN(now))) o.ho_so.qp = zeroAppQuota(o.ho_so.qp); o.ho_so.qp = leaveQuotaApi(o.ho_so.qp); o.don = o.don.concat(e.don.map(d => ({ ...d, mau: 1 }))).slice(0, 20);
         // công tạm tính tháng đang mở = ký hiệu trong dữ liệu mẫu + các ngày sau đó tính từ lượt chấm
         const ymNow = isoVN(now).slice(0, 7), tc = o.cong.find(c => c.ym === ymNow && c.du_lieu.tam);
         if (tc) { const dl = tc.du_lieu, ng = dl.ngay = dl.ngay || {}, by = {}, today = isoVN(now);
@@ -2160,6 +2226,10 @@ async function api(req, env, url) {
       tu = ngayNghiBuT7 < ngayTrucCN ? ngayNghiBuT7 : ngayTrucCN; den = ngayNghiBuT7 > ngayTrucCN ? ngayNghiBuT7 : ngayTrucCN; weekendDates = { ngayTrucCN, ngayNghiBuT7 };
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(tu) || !/^\d{4}-\d{2}-\d{2}$/.test(den) || den < tu) return bad('Chọn ngày nghỉ (đến ngày không trước từ ngày).');
+    if (['Nghỉ phép năm', 'Nghỉ phép nửa ngày'].includes(loai) && HS0 && HS0.qp) {
+      const need = loai === 'Nghỉ phép nửa ngày' ? 0.5 : await requestWorkdayCount(db, cfg, HS0, s.nv.ma, tu, den), current = HS0.qp.con != null ? +HS0.qp.con : HS0.qp.left != null ? +HS0.qp.left : (+HS0.qp.tong || +HS0.qp.total || 0) - (+HS0.qp.da || +HS0.qp.used || 0), rem = Math.max(0, Number.isFinite(current) ? current : 0);
+      if (need > rem + 1e-9) return bad('Đơn nghỉ phép vượt số ngày còn lại: còn ' + (Math.round(rem * 100) / 100).toFixed(2) + ' ngày, cần ' + (Math.round(need * 100) / 100).toFixed(2) + ' ngày.');
+    }
     if (loai === 'Nghỉ phép nửa ngày' && (tu !== den || !['sang', 'chieu'].includes(buoi))) return bad('Chọn một ngày nghỉ và buổi sáng hoặc buổi chiều.');
     if (!photoInput) return bad('Ảnh đính kèm không hợp lệ hoặc quá lớn.');
     if (den > isoVN(now + 366 * 864e5) || tu < isoVN(now - 62 * 864e5)) return bad('Ngày nghỉ chỉ trong khoảng 2 tháng trước đến 1 năm tới.');
