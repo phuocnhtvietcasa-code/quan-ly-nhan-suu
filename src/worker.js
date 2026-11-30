@@ -300,7 +300,7 @@ function newApprovalState(chain) {
 }
 function weekendDutyDates(d) {
   const x = requestText(d && d.ly_do), ngayTrucCN = x.ngayTrucCN, ngayNghiBuT7 = x.ngayNghiBuT7;
-  return ISO_RE.test(ngayTrucCN) && ISO_RE.test(ngayNghiBuT7) && isoDowW(ngayTrucCN) === 0 && isoDowW(ngayNghiBuT7) === 6 && addDaysIso(ngayNghiBuT7, 1) === ngayTrucCN ? { ngayTrucCN, ngayNghiBuT7 } : null;
+  return ISO_RE.test(ngayTrucCN) && ISO_RE.test(ngayNghiBuT7) && isoDowW(ngayTrucCN) === 0 && isoDowW(ngayNghiBuT7) === 6 ? { ngayTrucCN, ngayNghiBuT7 } : null;
 }
 function xmTypeName(k) { return ({ muon: 'Đi muộn', som: 'Về sớm', cong_sang: 'Công tác sáng', cong_chieu: 'Công tác chiều', di_cong_tac: 'Đi công tác', cong_tac: 'Đi công tác', di_cong: 'Đi công tác', cong: 'Đi công tác' })[k] || 'Đơn đi muộn, về sớm, công tác'; }
 async function requestNotice(db, cfg, origin, demo, recipients, title, content, so, req, now) {
@@ -364,7 +364,7 @@ async function advanceRequestApproval(db, cfg, origin, req, now, demo, so, actor
   const final = approve && step >= approval.totalSteps;
   let next = { ...approval, approvalHistory: history };
   if (approve && !final) { next.currentStep = step + 1; next.currentApproverId = approval.chain[step].approverId; }
-  const oldMeta = requestText(row.ly_do), packed = requestTextPack(oldMeta.ly_do, oldMeta.buoi, oldMeta.anh, { ngayTrucCN: oldMeta.ngayTrucCN, ngayNghiBuT7: oldMeta.ngayNghiBuT7 }, next, oldMeta.checkin);
+  const oldMeta = requestText(row.ly_do), packed = requestTextPack(oldMeta.ly_do, oldMeta.buoi, oldMeta.anh, { ngayTrucCN: oldMeta.ngayTrucCN, ngayNghiBuT7: oldMeta.ngayNghiBuT7 }, next, oldMeta.checkin, oldMeta.dk);
   const status = !approve ? 'Từ chối' : final ? 'Đã duyệt' : 'Đang chờ duyệt';
   const nguoi = history.map(x => x.approverName).join(', ').slice(0, 80), at = approve && !final ? null : isoVN(now), lyDo = approve ? null : String(reason || '').slice(0, 300);
   const target = approve && !final ? next.currentApproverId : '';
@@ -374,7 +374,7 @@ async function advanceRequestApproval(db, cfg, origin, req, now, demo, so, actor
   if (final) {
     if (xm) { await ccPersistApprovedDay(db, cfg, row.ma, row.ngay, demo).catch(e => console.error('ccPersistApprovedDay', e)); await ccCalcQueue(db, cfg, new Set(ccReqMonths(row.ngay, row.ngay))); }
     else if (!requestText(row.ly_do).dk) {
-      const pair = row.loai === WEEKEND_DUTY_TYPE ? weekendDutyDates(row) : null, from = pair ? pair.ngayNghiBuT7 : row.tu, den = pair ? pair.ngayTrucCN : row.den || row.tu;
+      const pair = row.loai === WEEKEND_DUTY_TYPE ? weekendDutyDates(row) : null, from = pair ? (pair.ngayNghiBuT7 < pair.ngayTrucCN ? pair.ngayNghiBuT7 : pair.ngayTrucCN) : row.tu, den = pair ? (pair.ngayNghiBuT7 > pair.ngayTrucCN ? pair.ngayNghiBuT7 : pair.ngayTrucCN) : row.den || row.tu;
       if (pair) for (const d of [pair.ngayNghiBuT7, pair.ngayTrucCN]) await ccPersistApprovedDay(db, cfg, row.ma, d, demo).catch(e => console.error('ccPersistApprovedDay', e));
       else { let guard = 0; for (let d = from; d <= den && guard++ < 400; d = addDaysIso(d, 1)) await ccPersistApprovedDay(db, cfg, row.ma, d, demo).catch(e => console.error('ccPersistApprovedDay', e)); }
       await deductAppLeaveQuota(db, cfg, demo, row, now);
@@ -724,7 +724,9 @@ async function ccPersistApprovedDay(db, cfg, ma, iso, demo) {
   const oldType = cell[12] || '', oldWork = oldType === 'work' ? (+cell[8] || 0) : 0, oldPaid = oldType === 'paid' ? (+cell[9] || 0) : 0, oldHol = oldType === 'hol' ? (+cell[9] || 0) : 0, oldBh = oldType === 'bh' ? (+cell[10] || 0) : 0, oldUnpaid = oldType === 'unpaid' ? (+cell[11] || 0) : 0, oldHours = +cell[4] || 0, oldOt = cell[6] == null ? (+cell[5] || 0) : (+cell[6] || 0), oldOtRaw = +cell[5] || 0, oldOtWait = !!cell[7];
   let code = '', type = 'work', worked = 0, ratio = 0, paid = 0, bh = 0, unpaid = 0;
   if (fullTrip || halfTrips) {
-    const full = fullHalf; worked = full ? 480 : 240; code = fullTrip ? 'CT' : sundayDuty ? full ? 'X' : 'X/2' : full ? 'CT' : 'X/2'; ratio = worked / 480;
+    const full = fullHalf, halfTripDay = !fullTrip && halfTrips === 1; worked = full ? 480 : 240;
+    if (halfTripDay && full && both) worked = Math.max(0, 480 - (late > 5 ? late : 0) - (early > 5 ? early : 0));
+    code = fullTrip ? 'CT' : sundayDuty ? full ? 'X' : 'X/2' : full ? 'CT' : 'X/2'; ratio = worked / 480;
   } else if (fullLeave) {
     const text = String(fullLeave.loai || ''); code = /thai/i.test(text) ? 'TS' : /ốm|bệnh/i.test(text) ? 'Ô' : /không lương/i.test(text) ? 'KL' : /việc riêng|kết hôn|cưới|tang|hiếu|hỷ/i.test(text) ? 'R' : 'PN';
     type = code === 'PN' || code === 'R' ? 'paid' : code === 'KL' ? 'unpaid' : 'bh'; worked = type === 'unpaid' ? 0 : 480; ratio = type === 'unpaid' ? 0 : 1; paid = type === 'paid' ? 1 : 0; bh = type === 'bh' ? 1 : 0; unpaid = type === 'unpaid' ? 1 : 0;
@@ -1365,9 +1367,10 @@ async function api(req, env, url) {
         if (!o || !demoFind(o.ma)) continue;
         if (x.sua) {
           const loai = ['Nghỉ phép năm', 'Nghỉ việc riêng có lương', 'Nghỉ ốm', 'Nghỉ thai sản', 'Nghỉ không lương', 'Nghỉ phép nửa ngày', 'Công tác', 'Làm thêm giờ', 'Đổi ca', WEEKEND_DUTY_TYPE].includes(String(x.loai || '')) ? String(x.loai) : o.loai;
-          const tu = String(x.tu || o.tu), den = String(x.den || tu), old = requestText(o.ly_do), buoi = String(x.buoi == null ? old.buoi : x.buoi), anh = Array.isArray(x.anh) && x.anh.length ? x.anh : old.anh, dates = { ngayTrucCN: String(x.ngayTrucCN || old.ngayTrucCN || ''), ngayNghiBuT7: String(x.ngayNghiBuT7 || old.ngayNghiBuT7 || '') }, dk0 = x.dk && typeof x.dk === 'object' && !Array.isArray(x.dk) ? x.dk : old.dk, dk = ['Làm thêm giờ', 'Đổi ca'].includes(loai) && dk0 ? Object.assign({}, dk0, { ngay: String(x.dk && x.dk.ngay || dk0.ngay || tu) }) : null;
+          let tu = String(x.tu || o.tu), den = String(x.den || tu); const old = requestText(o.ly_do), buoi = String(x.buoi == null ? old.buoi : x.buoi), anh = Array.isArray(x.anh) && x.anh.length ? x.anh : old.anh, dates = { ngayTrucCN: String(x.ngayTrucCN || old.ngayTrucCN || ''), ngayNghiBuT7: String(x.ngayNghiBuT7 || old.ngayNghiBuT7 || '') }, dk0 = x.dk && typeof x.dk === 'object' && !Array.isArray(x.dk) ? x.dk : old.dk, dk = ['Làm thêm giờ', 'Đổi ca'].includes(loai) && dk0 ? Object.assign({}, dk0, { ngay: String(x.dk && x.dk.ngay || dk0.ngay || tu) }) : null;
+          if (loai === WEEKEND_DUTY_TYPE) { const pair = weekendDutyDates({ ly_do: requestTextPack('', '', [], dates) }); if (!pair) continue; tu = pair.ngayNghiBuT7 < pair.ngayTrucCN ? pair.ngayNghiBuT7 : pair.ngayTrucCN; den = pair.ngayNghiBuT7 > pair.ngayTrucCN ? pair.ngayNghiBuT7 : pair.ngayTrucCN; }
           if (!/^\d{4}-\d{2}-\d{2}$/.test(tu) || !/^\d{4}-\d{2}-\d{2}$/.test(den) || den < tu || (loai === 'Nghỉ phép nửa ngày' && (den !== tu || !['sang', 'chieu'].includes(buoi)))) continue;
-          if (loai === WEEKEND_DUTY_TYPE && (!weekendDutyDates({ ly_do: requestTextPack('', '', [], dates) }) || tu !== dates.ngayNghiBuT7 || den !== dates.ngayTrucCN)) continue;
+          if (loai === WEEKEND_DUTY_TYPE && !weekendDutyDates({ ly_do: requestTextPack('', '', [], dates) })) continue;
           const overlap = await db.prepare("SELECT so FROM don WHERE ma = ? AND so != ? AND trang_thai IN ('Chờ duyệt','Đang chờ duyệt','Đã duyệt') AND tu <= ? AND den >= ?").bind(o.ma, so, den, tu).first(); if (overlap) continue;
           const packed = requestTextPack(x.ly_do == null ? old.ly_do : x.ly_do, buoi, anh, dates, old.approval, old.checkin, dk); if (packed == null) continue;
           const n = loai === 'Nghỉ phép nửa ngày' ? 0.5 : (x.so_ngay == null ? o.so_ngay : Math.max(0, Number(x.so_ngay) || 0));
@@ -1616,9 +1619,10 @@ async function api(req, env, url) {
         if (!o) continue;
         if (x.sua) {
           const loai = ['Nghỉ phép năm', 'Nghỉ việc riêng có lương', 'Nghỉ ốm', 'Nghỉ thai sản', 'Nghỉ không lương', 'Nghỉ phép nửa ngày', 'Công tác', 'Làm thêm giờ', 'Đổi ca', WEEKEND_DUTY_TYPE].includes(String(x.loai || '')) ? String(x.loai) : o.loai;
-          const tu = String(x.tu || o.tu), den = String(x.den || tu), old = requestText(o.ly_do), buoi = String(x.buoi == null ? old.buoi : x.buoi), anh = Array.isArray(x.anh) && x.anh.length ? x.anh : old.anh, dates = { ngayTrucCN: String(x.ngayTrucCN || old.ngayTrucCN || ''), ngayNghiBuT7: String(x.ngayNghiBuT7 || old.ngayNghiBuT7 || '') }, dk0 = x.dk && typeof x.dk === 'object' && !Array.isArray(x.dk) ? x.dk : old.dk, dk = ['Làm thêm giờ', 'Đổi ca'].includes(loai) && dk0 ? Object.assign({}, dk0, { ngay: String(x.dk && x.dk.ngay || dk0.ngay || tu) }) : null;
+          let tu = String(x.tu || o.tu), den = String(x.den || tu); const old = requestText(o.ly_do), buoi = String(x.buoi == null ? old.buoi : x.buoi), anh = Array.isArray(x.anh) && x.anh.length ? x.anh : old.anh, dates = { ngayTrucCN: String(x.ngayTrucCN || old.ngayTrucCN || ''), ngayNghiBuT7: String(x.ngayNghiBuT7 || old.ngayNghiBuT7 || '') }, dk0 = x.dk && typeof x.dk === 'object' && !Array.isArray(x.dk) ? x.dk : old.dk, dk = ['Làm thêm giờ', 'Đổi ca'].includes(loai) && dk0 ? Object.assign({}, dk0, { ngay: String(x.dk && x.dk.ngay || dk0.ngay || tu) }) : null;
+          if (loai === WEEKEND_DUTY_TYPE) { const pair = weekendDutyDates({ ly_do: requestTextPack('', '', [], dates) }); if (!pair) continue; tu = pair.ngayNghiBuT7 < pair.ngayTrucCN ? pair.ngayNghiBuT7 : pair.ngayTrucCN; den = pair.ngayNghiBuT7 > pair.ngayTrucCN ? pair.ngayNghiBuT7 : pair.ngayTrucCN; }
           if (!/^\d{4}-\d{2}-\d{2}$/.test(tu) || !/^\d{4}-\d{2}-\d{2}$/.test(den) || den < tu || (loai === 'Nghỉ phép nửa ngày' && (den !== tu || !['sang', 'chieu'].includes(buoi)))) continue;
-          if (loai === WEEKEND_DUTY_TYPE && (!weekendDutyDates({ ly_do: requestTextPack('', '', [], dates) }) || tu !== dates.ngayNghiBuT7 || den !== dates.ngayTrucCN)) continue;
+          if (loai === WEEKEND_DUTY_TYPE && !weekendDutyDates({ ly_do: requestTextPack('', '', [], dates) })) continue;
           const overlap = await db.prepare("SELECT so FROM don WHERE ma = ? AND so != ? AND trang_thai IN ('Chờ duyệt','Đang chờ duyệt','Đã duyệt') AND tu <= ? AND den >= ?").bind(o.ma, so, den, tu).first(); if (overlap) continue;
           const packed = requestTextPack(x.ly_do == null ? old.ly_do : x.ly_do, buoi, anh, dates, old.approval, old.checkin, dk); if (packed == null) continue;
           const n = loai === 'Nghỉ phép nửa ngày' ? 0.5 : (x.so_ngay == null ? o.so_ngay : Math.max(0, Number(x.so_ngay) || 0));
@@ -2152,8 +2156,8 @@ async function api(req, env, url) {
     if (!loai) return bad('Chọn loại nghỉ.');
     if (loai === WEEKEND_DUTY_TYPE) {
       const ngayTrucCN = String(body.ngayTrucCN || editMeta && editMeta.ngayTrucCN || ''), ngayNghiBuT7 = String(body.ngayNghiBuT7 || editMeta && editMeta.ngayNghiBuT7 || ''), valid = x => ISO_RE.test(x) && !isNaN(Date.parse(x + 'T00:00:00Z')) && new Date(x + 'T00:00:00Z').toISOString().slice(0, 10) === x;
-      if (!valid(ngayTrucCN) || !valid(ngayNghiBuT7) || isoDowW(ngayTrucCN) !== 0 || isoDowW(ngayNghiBuT7) !== 6 || addDaysIso(ngayNghiBuT7, 1) !== ngayTrucCN) return bad('Chọn ngày trực Chủ nhật và ngày nghỉ bù Thứ 7 liền trước trong cùng tuần.');
-      tu = ngayNghiBuT7; den = ngayTrucCN; weekendDates = { ngayTrucCN, ngayNghiBuT7 };
+      if (!valid(ngayTrucCN) || !valid(ngayNghiBuT7) || isoDowW(ngayTrucCN) !== 0 || isoDowW(ngayNghiBuT7) !== 6) return bad('Chọn ngày trực Chủ nhật và ngày nghỉ bù Thứ 7 hợp lệ.');
+      tu = ngayNghiBuT7 < ngayTrucCN ? ngayNghiBuT7 : ngayTrucCN; den = ngayNghiBuT7 > ngayTrucCN ? ngayNghiBuT7 : ngayTrucCN; weekendDates = { ngayTrucCN, ngayNghiBuT7 };
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(tu) || !/^\d{4}-\d{2}-\d{2}$/.test(den) || den < tu) return bad('Chọn ngày nghỉ (đến ngày không trước từ ngày).');
     if (loai === 'Nghỉ phép nửa ngày' && (tu !== den || !['sang', 'chieu'].includes(buoi))) return bad('Chọn một ngày nghỉ và buổi sáng hoặc buổi chiều.');

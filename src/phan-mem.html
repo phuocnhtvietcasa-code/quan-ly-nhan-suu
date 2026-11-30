@@ -11084,7 +11084,7 @@ if (typeof module !== 'undefined') module.exports = XW;
       var weekend = type === 'Đăng ký trực Chủ nhật & nghỉ bù Thứ 7';
       if (weekend && status === 'Đã duyệt') {
         var sun = String(d._ngayTrucCN || d.ngayTrucCN || '').slice(0, 10), sat = String(d._ngayNghiBuT7 || d.ngayNghiBuT7 || '').slice(0, 10);
-        if (/^\d{4}-\d{2}-\d{2}$/.test(sun) && /^\d{4}-\d{2}-\d{2}$/.test(sat) && ccDow(sun) === 0 && ccDow(sat) === 6 && ccAdd(sat, 1) === sun) { weekendDuty[id + '|' + sun] = d; weekendComp[id + '|' + sat] = d; }
+        if (/^\d{4}-\d{2}-\d{2}$/.test(sun) && /^\d{4}-\d{2}-\d{2}$/.test(sat) && ccDow(sun) === 0 && ccDow(sat) === 6) { weekendDuty[id + '|' + sun] = d; weekendComp[id + '|' + sat] = d; }
       }
       if (weekend) return;
       var from = HR.requestStart(d), to = HR.requestEnd(d);
@@ -11230,7 +11230,7 @@ if (typeof module !== 'undefined') module.exports = XW;
           else if (bothPunches) c.workHours = Number((c.wk || 0).toFixed(2));
           else if (c.cong > 0) c.workHours = bcTrunc(c.cong * (shiftInfo(dsh) ? shiftInfo(dsh).full : 8), 2);
         }
-         if (hasTrip && !mm && workDay && c.type === 'work') { var tripFullHours0 = dsh && shiftInfo(dsh) ? shiftInfo(dsh).full : 8; c.workHours = tripFullDay ? tripFullHours0 : tripFullHours0 / 2; c.cong = tripFullDay ? 1 : 0.5; c.k = tripFullDay ? 'CT' : 'X/2'; c.issue = ''; }
+         if (hasTrip && !mm && workDay && c.type === 'work') { var tripFullHours0 = dsh && shiftInfo(dsh) ? shiftInfo(dsh).full : 8, halfTripDay0 = tripRows.length === 1 && !fullTrip && !halfReq, tripWorkedHours0 = tripFullDay ? tripFullHours0 : tripFullHours0 / 2; if (halfTripDay0 && tripFullDay) tripWorkedHours0 = Math.max(0, tripFullHours0 - ((+c.late || 0) + (+c.early || 0)) / 60); c.workHours = Number(tripWorkedHours0.toFixed(2)); c.wk = tripWorkedHours0; c.cong = Number((tripWorkedHours0 / tripFullHours0).toFixed(3)); c.k = tripFullDay ? (fullTrip ? 'CT' : 'X') : 'X/2'; c.issue = ''; }
          if (weekendSun && !mm && !dn) {
            var sundayIn = ccMin(c.tin) !== null, sundayOut = ccMin(c.tout) !== null;
            c.type = 'work';
@@ -11328,7 +11328,7 @@ if (typeof module !== 'undefined') module.exports = XW;
       Object.keys(remote).forEach(function (so) {
         var x = remote[so], d = local[so], e = nv[x.ma] || {}, n = wfDonFromApp(u, x, e);
         if (!d) editRow(u, 'DON', so, n, 'nhận đơn ' + so + ' khi tính công tháng ' + HR.ymLabel(ym));
-        else if (wfDonChanged(d, n)) editRow(u, 'DON', so, { 'Loại nghỉ': n['Loại nghỉ'], 'Từ ngày': n['Từ ngày'], 'Đến ngày': n['Đến ngày'], 'Số ngày': n['Số ngày'], _ngayTrucCN: n._ngayTrucCN, _ngayNghiBuT7: n._ngayNghiBuT7, 'Buổi': n['Buổi'], _buoi: n._buoi, _lydo: n._lydo, _anh: n._anh, 'Lý do': n['Lý do'], 'Người duyệt': n['Người duyệt'], 'Ngày duyệt': n['Ngày duyệt'], 'Trạng thái': n['Trạng thái'], 'Lý do từ chối': n['Lý do từ chối'] }, 'cập nhật đơn ' + so + ' khi tính công tháng ' + HR.ymLabel(ym));
+        else if (wfDonChanged(d, n)) editRow(u, 'DON', so, { 'Loại nghỉ': n['Loại nghỉ'], 'Từ ngày': n['Từ ngày'], 'Đến ngày': n['Đến ngày'], 'Số ngày': n['Số ngày'], _ngayTrucCN: n._ngayTrucCN, _ngayNghiBuT7: n._ngayNghiBuT7, 'Buổi': n['Buổi'], _buoi: n._buoi, _lydo: n._lydo, _anh: n._anh, 'Lý do': n['Lý do'], 'Người duyệt': n['Người duyệt'], 'Ngày duyệt': n['Ngày duyệt'], 'Trạng thái': n['Trạng thái'], 'Lý do từ chối': n['Lý do từ chối'], _approval: n._approval, _approvalChain: n._approvalChain, _currentStep: n._currentStep, _totalSteps: n._totalSteps, _currentApproverId: n._currentApproverId, _approvalHistory: n._approvalHistory, duyet_ma: n.duyet_ma, _donKhac: n._donKhac, _capNhat: n._capNhat }, 'cập nhật đơn ' + so + ' khi tính công tháng ' + HR.ymLabel(ym));
       });
       return xmPull(u, call, 'xin-muon?tu=' + first).then(function () {
         u.data = u.data || {}; u.data.XIN_MUON = (w.xm || []).map(function (x) { return Object.assign({}, x); });
@@ -11340,7 +11340,7 @@ if (typeof module !== 'undefined') module.exports = XW;
   var BC_HYDRATE = {};
   function bcApplySyncResponse(u, ym, j) {
     var nv = nvIndex(u), raw = Array.isArray(j && j.cham) ? j.cham : null;
-    if (raw) wfSetPunchRows(u, ym, raw.filter(function (x) { return !!nv[String(x.ma).toUpperCase()] && wfIso(x.t).slice(0, 7) === ym; }));
+    if (raw) { u.wf = u.wf || {}; u.wf.punches = u.wf.punches || {}; u.data = u.data || {}; u.data.CHAM = u.data.CHAM || {}; u.wf.punches[ym] = wfMergePunches(u.wf.punches[ym] || [], u.data.CHAM[ym] || []); u.wf.punches[ym] = wfMergePunches(u.wf.punches[ym], raw.filter(function (x) { return !!nv[String(x.ma).toUpperCase()] && wfIso(x.t).slice(0, 7) === ym; })); u.data.CHAM[ym] = u.wf.punches[ym].map(function (x) { return Object.assign({}, x); }); }
     var saved = Array.isArray(j && j.cong) ? j.cong : Array.isArray(j && j.list) ? j.list : null; if (saved) saved = saved.filter(function (x) { return x && nv[String(x.ma).toUpperCase()]; });
     if (saved) bcSavedReplace(u, ym, saved);
     u._ccHydrated = u._ccHydrated || {}; u._ccHydrated[ym] = Date.now(); u._bc = {}; u._ccd = null;
@@ -11691,8 +11691,9 @@ if (typeof module !== 'undefined') module.exports = XW;
           if (valid) { if (xmCfg(s, u).tinh === 'dung') early = 0; else earlyOk = true; }
         }
       }
-      $('#eOt', m).value = early; $('#eHint', m).textContent = (hasIn ? 'Tính lại theo giờ: ' + (r.late ? 'đi muộn ' + r.late + ' phút · ' : '') : 'Tính theo giờ ra: ') + (early ? 'về sớm ' + early + ' phút.' : 'không về sớm.');
-      if (hasIn) { m._late = r.late; $('#eLate', m).value = r.late || 0; } m._early = early; m._earlyOk = earlyOk;
+      if (hasIn && session && tripRows.length === 1 && !halfReq) { var tripFullHours = dsh && shiftInfo(dsh) ? shiftInfo(dsh).full : 8, tripWorkedHours = Math.max(0, tripFullHours - (((lateView && lateView.late) || 0) + early) / 60), tripCong = Number((tripWorkedHours / tripFullHours).toFixed(3)); $('#eC', m).value = String(tripCong); $('#eK', m).value = tripCong >= 0.999 ? 'X' : 'X/2'; m._mixHours = Number(tripWorkedHours.toFixed(2)); }
+      $('#eOt', m).value = early; $('#eHint', m).textContent = (hasIn ? 'Tính lại theo giờ: ' + ((session ? er && er.late : r.late) ? 'đi muộn ' + (session ? er.late : r.late) + ' phút · ' : '') : 'Tính theo giờ ra: ') + (early ? 'về sớm ' + early + ' phút.' : 'không về sớm.');
+      if (hasIn) { var lateResult = session ? er : r; m._late = lateResult ? lateResult.late || 0 : 0; $('#eLate', m).value = m._late || 0; } m._early = early; m._earlyOk = earlyOk;
     };
     ['eIn', 'eOut'].forEach(function (k) { $('#' + k, m).addEventListener('input', recalc); });
     $('#eK', m).addEventListener('change', function () { var d = bcCode(s, $('#eK', m).value); if (d) $('#eC', m).value = String(d.type === 'work' ? (c.kind === 'half' ? Math.min(+d.w, 0.5) : +d.w) : 0); });
@@ -12238,10 +12239,11 @@ if (typeof module !== 'undefined') module.exports = XW;
   }
   function wfApplySavedCong(u, ym, p, s) {
     var cache = BC_SAVED[bcSavedKey(u, ym)], id = String(p.id).toUpperCase(), row = cache && cache.rows && cache.rows[id]; if (!row || cache.skip && cache.skip[id]) return;
-    var d = row.du_lieu || {}, ng = d.ngay || {}, ct = d.ct || {}, keys = Object.keys(ng);
+    var d = row.du_lieu || {}, ng = d.ngay || {}, ct = d.ct || {}, keys = Object.keys(ng), liveOverride = false;
     Object.keys(ct).forEach(function (dd) { if (keys.indexOf(dd) < 0) keys.push(dd); });
     keys.forEach(function (dd) {
       if (!/^\d{2}$/.test(dd)) return; var c = p.days[dd], v = ct[dd]; if (!c || c.manual) return;
+      if (c.file || c.wifi || c.don || c.tin || c.tout || ['calc', 'mix', 'auto', 'file', 'don', 'le', 'out'].indexOf(c.src) >= 0) { liveOverride = true; return; }
       c.k = Object.prototype.hasOwnProperty.call(ng, dd) ? String(ng[dd] || '') : c.k;
       c.cong = null; c.paid = c.bh = c.unpaid = 0; c.issue = c.k === '?' ? c.issue : '';
       bcApplyCode(s, c); c.src = c.src === 'out' ? 'out' : d.source === 'device' ? 'tool' : 'saved';
@@ -12253,8 +12255,8 @@ if (typeof module !== 'undefined') module.exports = XW;
         if (v.length > 14) c.lateOk = !!v[14]; if (v.length > 15) c.earlyOk = !!v[15];
       } else { c.tin = c.tout = ''; c.late = c.early = c.otRaw = c.ot = 0; c.otWait = false; c.workHours = c.hours = c.wk = null; c.night = c.otNt = 0; }
     });
-    if (!d.partial && d.summary && typeof d.summary === 'object') Object.assign(p.sum, d.summary);
-    else if (!d.partial) {
+    if (!liveOverride && !d.partial && d.summary && typeof d.summary === 'object') Object.assign(p.sum, d.summary);
+    else if (!liveOverride && !d.partial) {
       p.sum.work = +d.cong || 0; p.sum.paid = +d.phep || 0; p.sum.hol = +d.le || 0; p.sum.salary = +d.huong || 0; p.sum.otN = +d.tc || 0; p.sum.otR = p.sum.otH = 0;
       p.sum.late = p.sum.lateMin = p.sum.early = p.sum.earlyMin = 0;
       Object.keys(ct).forEach(function (dd) { var v = ct[dd]; if (!Array.isArray(v)) return; if (+v[2]) { p.sum.late++; p.sum.lateMin += +v[2]; } if (+v[3]) { p.sum.early++; p.sum.earlyMin += +v[3]; } });
@@ -12392,7 +12394,7 @@ if (typeof module !== 'undefined') module.exports = XW;
   function wfDonFromApp(u, x, e) {
     var half = x.loai === 'Nghỉ phép nửa ngày', weekend = x.loai === 'Đăng ký trực Chủ nhật & nghỉ bù Thứ 7', ap = x.approval || null; return { 'Số đơn': x.so, 'Ngày tạo đơn': wfIso(x.tao), 'Mã NV': x.ma, 'Họ và tên': e['Họ và tên'] || x.ma, 'Phòng ban': e['Phòng ban'] || '', 'Loại nghỉ': x.loai, 'Từ ngày': x.tu, 'Đến ngày': x.den, 'Số ngày': x.so_ngay == null ? (half ? 0.5 : weekend ? 0 : npWorkDays(u, e, x.tu, x.den)) : +x.so_ngay, '_ngayTrucCN': x.ngayTrucCN || '', '_ngayNghiBuT7': x.ngayNghiBuT7 || '', '_buoi': x.buoi || '', '_lydo': x.ly_do || '', '_anh': Array.isArray(x.anh) ? x.anh : [], '_donKhac': x.dk || null, '_capNhat': +x.cap_nhat || 0, 'Buổi': x.buoi || '', 'Lý do': (x.ly_do || '') + (x.ban_giao ? (x.ly_do ? ' · ' : '') + 'Bàn giao: ' + String(x.ban_giao).split('|').reverse().join(' – ') : ''), 'Người duyệt': x.nguoi_duyet || '', 'Trạng thái': x.trang_thai, 'Ngày duyệt': x.ngay_duyet || '', 'Lý do từ chối': x.ly_do_tc || '', _approval: ap, _approvalChain: x.approvalChain || ap && ap.chain || [], _currentStep: x.currentStep || ap && ap.currentStep || 0, _totalSteps: x.totalSteps || ap && ap.totalSteps || 0, _currentApproverId: x.currentApproverId || ap && ap.currentApproverId || '', _approvalHistory: x.approvalHistory || ap && ap.approvalHistory || [], duyet_ma: x.duyet_ma || '', 'Nguồn': 'Điện thoại' };
   }
-  function wfDonChanged(local, remote) { return ['Loại nghỉ', 'Từ ngày', 'Đến ngày', 'Số ngày', '_ngayTrucCN', '_ngayNghiBuT7', 'Buổi', '_buoi', '_lydo', 'Lý do', 'Người duyệt', 'Ngày duyệt', 'Lý do từ chối', 'Trạng thái', '_capNhat', '_currentStep', '_currentApproverId'].some(function (k) { return String(local[k] == null ? '' : local[k]) !== String(remote[k] == null ? '' : remote[k]); }) || JSON.stringify(local._anh || []) !== JSON.stringify(remote._anh || []) || JSON.stringify(local._donKhac || {}) !== JSON.stringify(remote._donKhac || {}) || JSON.stringify(local._approval || {}) !== JSON.stringify(remote._approval || {}); }
+  function wfDonChanged(local, remote) { return ['Loại nghỉ', 'Từ ngày', 'Đến ngày', 'Số ngày', '_ngayTrucCN', '_ngayNghiBuT7', 'Buổi', '_buoi', '_lydo', 'Lý do', 'Người duyệt', 'Ngày duyệt', 'Lý do từ chối', 'Trạng thái', '_capNhat', '_currentStep', '_totalSteps', '_currentApproverId', 'duyet_ma'].some(function (k) { return String(local[k] == null ? '' : local[k]) !== String(remote[k] == null ? '' : remote[k]); }) || JSON.stringify(local._anh || []) !== JSON.stringify(remote._anh || []) || JSON.stringify(local._donKhac || {}) !== JSON.stringify(remote._donKhac || {}) || JSON.stringify(local._approval || {}) !== JSON.stringify(remote._approval || {}) || JSON.stringify(local._approvalChain || []) !== JSON.stringify(remote._approvalChain || []) || JSON.stringify(local._approvalHistory || []) !== JSON.stringify(remote._approvalHistory || []); }
   function wfPurgeRequestLocal(u, so, don) {
     if (!u) return;
     var id = String(so || ''); u.data = u.data || {};
@@ -12472,7 +12474,8 @@ if (typeof module !== 'undefined') module.exports = XW;
       .then(function (j) { res.nv = j.them + j.sua; w.noPin = j.chua_pin || []; return wfCall(u, 'cham?tu=' + from + '&den=' + today); })
       .then(function (j) {
         var nvM = wfMineIdx(u), by = {}, incoming = Array.isArray(j.list) ? j.list : []; incoming.forEach(function (x) { if (!nvM[String(x.ma).toUpperCase()]) return; var k = wfIso(x.t).slice(0, 7); (by[k] = by[k] || []).push(x); }); // 17/11: máy chủ dùng chung nhiều công ty – chỉ lấy lượt chấm của nhân viên công ty này
-        [from.slice(0, 7), ymNow].forEach(function (k) { wfSetPunchRows(u, k, by[k] || []); }); res.cham = incoming.length;
+        u.data = u.data || {}; u.data.CHAM = u.data.CHAM || {}; w.punches = w.punches || {};
+        [from.slice(0, 7), ymNow].forEach(function (k) { w.punches[k] = wfMergePunches(w.punches[k] || [], u.data.CHAM[k] || []); w.punches[k] = wfMergePunches(w.punches[k], by[k] || []); u.data.CHAM[k] = w.punches[k].map(function (x) { return Object.assign({}, x); }); }); res.cham = incoming.length;
         return wfCall(u, 'don?tu=' + ccAdd(today, -62));
       })
       .then(function (j) {
@@ -12481,8 +12484,8 @@ if (typeof module !== 'undefined') module.exports = XW;
           var d = local[x.so];
           if (!d) { if (x.trang_thai === 'Đã hủy' || !nv[x.ma]) return; var e = nv[x.ma] || {}, added = wfDonFromApp(u, x, e); editRow(u, 'DON', x.so, added, 'nhận đơn ' + x.so + ' gửi trên điện thoại'); reqTouch(added); res.don++; edited = true; return; }
           var remote = wfDonFromApp(u, x, nv[x.ma] || {});
-          if (npPending(d) && x.trang_thai !== d['Trạng thái']) { reqTouch(d); editRow(u, 'DON', x.so, { 'Trạng thái': x.trang_thai, 'Người duyệt': x.nguoi_duyet || '', 'Ngày duyệt': x.ngay_duyet || '', 'Lý do từ chối': x.ly_do_tc || '' }, 'cập nhật cấp duyệt đơn ' + x.so + ' từ máy chủ'); Object.assign(d, remote); edited = true; return; }
-          if (x.trang_thai === 'Đã hủy' && npPending(d)) { reqTouch(d); editRow(u, 'DON', x.so, { 'Trạng thái': 'Đã hủy' }, 'nhân viên hủy đơn ' + x.so + ' trên điện thoại'); edited = true; return; }
+          if (npPending(d) && x.trang_thai !== d['Trạng thái']) { reqTouch(d); editRow(u, 'DON', x.so, { 'Trạng thái': x.trang_thai, 'Người duyệt': x.nguoi_duyet || '', 'Ngày duyệt': x.ngay_duyet || '', 'Lý do từ chối': x.ly_do_tc || '', _approval: remote._approval, _approvalChain: remote._approvalChain, _currentStep: remote._currentStep, _totalSteps: remote._totalSteps, _currentApproverId: remote._currentApproverId, _approvalHistory: remote._approvalHistory, duyet_ma: remote.duyet_ma, _donKhac: remote._donKhac, _capNhat: remote._capNhat }, 'cập nhật cấp duyệt đơn ' + x.so + ' từ máy chủ'); Object.assign(d, remote); edited = true; return; }
+          if (x.trang_thai === 'Đã hủy' && npPending(d)) { reqTouch(d); editRow(u, 'DON', x.so, { 'Trạng thái': 'Đã hủy', _approval: remote._approval, _approvalChain: remote._approvalChain, _currentStep: remote._currentStep, _totalSteps: remote._totalSteps, _currentApproverId: remote._currentApproverId, _approvalHistory: remote._approvalHistory, duyet_ma: remote.duyet_ma, _donKhac: remote._donKhac, _capNhat: remote._capNhat }, 'nhân viên hủy đơn ' + x.so + ' trên điện thoại'); edited = true; return; }
           if (x.trang_thai === d['Trạng thái'] && wfDonChanged(d, remote)) { reqTouch(d); reqTouch(remote); editRow(u, 'DON', x.so, remote, 'cập nhật chi tiết đơn ' + x.so + ' từ máy chủ chấm công'); Object.assign(d, remote); edited = true; }
           if ((d['Trạng thái'] === 'Đã duyệt' || d['Trạng thái'] === 'Từ chối') && x.trang_thai !== d['Trạng thái'] && !d._approval) up.push({ so: x.so, trang_thai: d['Trạng thái'], nguoi_duyet: d['Người duyệt'] || '', ngay_duyet: d['Ngày duyệt'] || '', ly_do_tc: d['Lý do từ chối'] || '', so_ngay: +d['Số ngày'] || null });
         });
@@ -12532,12 +12535,13 @@ if (typeof module !== 'undefined') module.exports = XW;
         var nv = nvIndex(u), w = u.wf = u.wf || {}, by = {}, local = {}, edited = false; w.punches = w.punches || {};
         var mine = (Array.isArray(rs[0] && rs[0].list) ? rs[0].list : []).filter(function (x) { return nv[x.ma]; });
         mine.forEach(function (x) { var k = wfIso(x.t).slice(0, 7); (by[k] = by[k] || []).push(x); });
-        [from.slice(0, 7), today.slice(0, 7)].forEach(function (k) { w.punches[k] = wfMergePunches(w.punches[k], by[k]); }); res.cham += mine.length;
+        u.data = u.data || {}; u.data.CHAM = u.data.CHAM || {};
+        [from.slice(0, 7), today.slice(0, 7)].forEach(function (k) { w.punches[k] = wfMergePunches(w.punches[k] || [], u.data.CHAM[k] || []); w.punches[k] = wfMergePunches(w.punches[k], by[k] || []); u.data.CHAM[k] = w.punches[k].map(function (x) { return Object.assign({}, x); }); }); res.cham += mine.length;
         (u.data.DON || []).forEach(function (d) { local[String(d['Số đơn'])] = d; });
         (Array.isArray(rs[1] && rs[1].list) ? rs[1].list : []).forEach(function (x) {
           var e = nv[x.ma], d = local[x.so]; if (!e) return;
           if (!d) { if (x.trang_thai === 'Đã hủy') return; editRow(u, 'DON', x.so, wfDonFromApp(u, x, e), 'nhận đơn ' + x.so + ' gửi trên điện thoại (bản thử)'); res.don++; edited = true; }
-           else if (npPending(d) && x.trang_thai !== d['Trạng thái']) { var remote = wfDonFromApp(u, x, e); editRow(u, 'DON', x.so, { 'Trạng thái': x.trang_thai, 'Người duyệt': x.nguoi_duyet || '', 'Ngày duyệt': x.ngay_duyet || '', 'Lý do từ chối': x.ly_do_tc || '' }, 'cập nhật cấp duyệt đơn ' + x.so + ' từ máy chủ (bản thử)'); Object.assign(d, remote); edited = true; }
+           else if (npPending(d) && x.trang_thai !== d['Trạng thái']) { var remote = wfDonFromApp(u, x, e); editRow(u, 'DON', x.so, { 'Trạng thái': x.trang_thai, 'Người duyệt': x.nguoi_duyet || '', 'Ngày duyệt': x.ngay_duyet || '', 'Lý do từ chối': x.ly_do_tc || '', _approval: remote._approval, _approvalChain: remote._approvalChain, _currentStep: remote._currentStep, _totalSteps: remote._totalSteps, _currentApproverId: remote._currentApproverId, _approvalHistory: remote._approvalHistory, duyet_ma: remote.duyet_ma, _donKhac: remote._donKhac, _capNhat: remote._capNhat }, 'cập nhật cấp duyệt đơn ' + x.so + ' từ máy chủ (bản thử)'); Object.assign(d, remote); edited = true; }
            else if ((d['Trạng thái'] === 'Đã duyệt' || d['Trạng thái'] === 'Từ chối') && x.trang_thai === 'Chờ duyệt' && !d._approval) { res.kq++; wfPushDon(u, d); }
            else if (x.trang_thai === d['Trạng thái'] && wfDonChanged(d, wfDonFromApp(u, x, e))) { var remote = wfDonFromApp(u, x, e); editRow(u, 'DON', x.so, remote, 'cập nhật chi tiết đơn ' + x.so + ' từ máy chủ chấm công (bản thử)'); Object.assign(d, remote); edited = true; }
         });
@@ -12565,7 +12569,7 @@ if (typeof module !== 'undefined') module.exports = XW;
         q = Q[row.so]; if (q && ['Chờ duyệt', 'Đang chờ duyệt'].indexOf(row.trang_thai) >= 0) { up.push(Object.assign({ so: row.so }, q)); return Object.assign({}, row, q); } if (q) delete Q[row.so]; return row;
       });
       var remoteIds = {}; list.forEach(function (x) { remoteIds[x.so] = 1; }); Object.keys(old).forEach(function (so) { if (!remoteIds[so]) list.push(old[so]); });
-      list.forEach(function (x) { var o = old[x.so], diff = !o || ['ma', 'ngay', 'kieu', 'gio', 'phut', 'trang_thai', 'ly_do', 'ly_do_tc'].some(function (k) { return String(o[k] == null ? '' : o[k]) !== String(x[k] == null ? '' : x[k]); }) || JSON.stringify(o && o.anh || []) !== JSON.stringify(x.anh || []) || JSON.stringify(o && o.checkin || null) !== JSON.stringify(x.checkin || null); seen[x.so] = 1; if (!o || o.trang_thai !== x.trang_thai) n++; if (diff) { if (o) changed.push(o); changed.push(x); } });
+      list.forEach(function (x) { var o = old[x.so], diff = !o || ['ma', 'ngay', 'kieu', 'gio', 'phut', 'trang_thai', 'ly_do', 'ly_do_tc', 'duyet_ma', 'cap_nhat'].some(function (k) { return String(o[k] == null ? '' : o[k]) !== String(x[k] == null ? '' : x[k]); }) || JSON.stringify(o && o.anh || []) !== JSON.stringify(x.anh || []) || JSON.stringify(o && o.checkin || null) !== JSON.stringify(x.checkin || null) || JSON.stringify(o && o.approval || null) !== JSON.stringify(x.approval || null) || JSON.stringify(o && o.approvalChain || []) !== JSON.stringify(x.approvalChain || []) || JSON.stringify(o && o.approvalHistory || []) !== JSON.stringify(x.approvalHistory || []); seen[x.so] = 1; if (!o || o.trang_thai !== x.trang_thai) n++; if (diff) { if (o) changed.push(o); changed.push(x); } });
       Object.keys(old).forEach(function (so) { if (!seen[so]) changed.push(old[so]); }); w.xm = list; w.xmAt = nowVn();
       if (changed.length) { bcX(u).v++; u._bc = {}; u._ccd = null; }
       var sent = up.length ? call('xm-cap-nhat', { list: up }).then(function () { up.forEach(function (x) { delete Q[x.so]; }); return n; }, function () { return n; }) : Promise.resolve(n);

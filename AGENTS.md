@@ -13,6 +13,8 @@
 - Always pass `{ html: true }` when injecting or replacing `<script>` content with `HTMLRewriter`.
 - `src/worker.js` has both demo and production D1 route blocks for `don-cap-nhat`, `xm-cap-nhat`, `cong`, and `cham`. Update both blocks consistently for any API fix.
 - Preserve `suaTay` manual timesheet locks (`timesheetMerge`), ZKTeco sync (`/api/sync/cham`), and `canModifyOwnReq` employee edit/cancel rules.
+- Background app sync merges the 14-day punch window with each existing monthly `wf.punches[k]` via `wfMergePunches` and mirrors the merged rows to `u.data.CHAM[k]`; only `wfCalcPull` may replace a month from its full-month `cham?tu=...&den=...` fetch.
+- Approved `cong_sang`/`cong_chieu` uses the worked half-shift for late/early minutes; when a half-day trip is combined with punches, subtract late/early minutes from full shift hours and recalculate proportional `Ngày công`, without overriding `suaTay` cells.
 
 ## Editing rules
 
