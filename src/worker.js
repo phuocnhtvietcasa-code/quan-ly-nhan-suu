@@ -151,22 +151,23 @@ function nguoiDuyet(by, ma) {
   return [...new Set(l)].filter(x => x && x !== ma && by[x]);
 }
 function approvalOf(d, by) {
+  const normalizeId = value => String(value || '').trim().toUpperCase();
   const raw = requestText(d.ly_do).approval;
   if (raw && Array.isArray(raw.chain) && raw.chain.length) {
-    const chain = raw.chain.slice(0, 5).map(x => ({ approverId: String(x.approverId || x.ma || ''), approverName: String(x.approverName || x.ten || '') })).filter(x => x.approverId);
-    if (chain.length) return { chain, currentStep: Math.max(1, Math.min(chain.length, +raw.currentStep || 1)), totalSteps: chain.length, currentApproverId: String(raw.currentApproverId || chain[Math.max(0, (+raw.currentStep || 1) - 1)].approverId), approvalHistory: Array.isArray(raw.approvalHistory) ? raw.approvalHistory : [] };
+    const chain = raw.chain.slice(0, 5).map(x => ({ approverId: normalizeId(x.approverId || x.ma || ''), approverName: String(x.approverName || x.ten || '') })).filter(x => x.approverId);
+    if (chain.length) { const currentStep = Math.max(1, Math.min(chain.length, +raw.currentStep || 1)); return { chain, currentStep, totalSteps: chain.length, currentApproverId: normalizeId(raw.currentApproverId || chain[currentStep - 1].approverId), approvalHistory: Array.isArray(raw.approvalHistory) ? raw.approvalHistory : [] }; }
   }
-  let ids = nguoiDuyet(by, d.ma);
+  let ids = nguoiDuyet(by, normalizeId(d.ma)).map(normalizeId);
   if (!ids.length) return null;
-  let currentStep = Math.max(1, ids.indexOf(String(d.duyet_ma || ids[0])) + 1);
+  let currentStep = Math.max(1, ids.indexOf(normalizeId(d.duyet_ma || ids[0])) + 1);
   const chain = ids.slice(0, 5).map(id => ({ approverId: id, approverName: by[id] && by[id].ten || id }));
   if (currentStep > chain.length) currentStep = 1;
   return { chain, currentStep, totalSteps: chain.length, currentApproverId: chain[currentStep - 1].approverId, approvalHistory: [] };
 }
 function approvalFields(d, by) { const approval = approvalOf(d, by); return approval ? { approval, approvalChain: approval.chain, currentStep: approval.currentStep, totalSteps: approval.totalSteps, currentApproverId: approval.currentApproverId, approvalHistory: approval.approvalHistory } : { approval: null, approvalChain: [], currentStep: 0, totalSteps: 0, currentApproverId: '', approvalHistory: [] }; }
-function duocDuyet(by, me, d) { if (d.ma === me) return false; const approval = approvalOf(d, by); return !!approval && approval.currentApproverId === me; }
+function duocDuyet(by, me, d) { const normalizeId = value => String(value || '').trim().toUpperCase(), actorId = normalizeId(me); if (normalizeId(d.ma) === actorId) return false; const approval = approvalOf(d, by); return !!approval && normalizeId(approval.currentApproverId) === actorId; }
 async function donChoDuyet(db, by, me) {
-  const pend = (await db.prepare("SELECT d.so, d.ma, n.ten, n.pb, d.loai, d.tu, d.den, d.so_ngay, d.ly_do, d.ban_giao, d.tao, d.trang_thai, d.nguoi_duyet, d.ngay_duyet, d.ly_do_tc, d.duyet_ma FROM don d LEFT JOIN nv n ON n.ma = d.ma WHERE d.trang_thai IN ('Chờ duyệt','Đang chờ duyệt') AND d.ma != ? ORDER BY d.tu LIMIT 400").bind(me).all()).results;
+  const pend = (await db.prepare("SELECT d.so, d.ma, n.ten, n.pb, d.loai, d.tu, d.den, d.so_ngay, d.ly_do, d.ban_giao, d.tao, d.trang_thai, d.nguoi_duyet, d.ngay_duyet, d.ly_do_tc, d.duyet_ma FROM don d LEFT JOIN nv n ON n.ma = d.ma WHERE d.trang_thai IN ('Chờ duyệt','Đang chờ duyệt') AND d.ma != ? ORDER BY d.tao DESC LIMIT 400").bind(me).all()).results;
   return pend.filter(d => duocDuyet(by, me, d)).slice(0, 40).map(d => { const { duyet_ma, ...o } = d; return { ...o, ...requestTextLite(d.ly_do), ...approvalFields(d, by) }; });
 }
 /* ===== 16/11/2026 – ĐƠN XIN ĐI MUỘN / VỀ SỚM (góp ý người dùng, anh Tuấn chốt: đơn vị tự bật/tắt và tự đặt quy tắc) =====
@@ -195,7 +196,7 @@ async function caNgay(db, cfg, HS, ma, ngay) {
   return { vao: ng ? ng.vao : ca.vao, ra: ng ? ng.ra : ca.ra, som, gio: +(ng && ng.gio || ca.gio) || 0 };
 }
 async function xmChoDuyet(db, by, me) {
-  const pend = (await db.prepare("SELECT x.so, x.ma, n.ten, n.pb, x.ngay, x.kieu, x.gio, x.phut, x.ly_do, x.tao, x.trang_thai, x.nguoi_duyet, x.ngay_duyet, x.ly_do_tc, x.duyet_ma FROM xin_muon x LEFT JOIN nv n ON n.ma = x.ma WHERE x.trang_thai IN ('Chờ duyệt','Đang chờ duyệt') AND x.ma != ? ORDER BY x.ngay LIMIT 400").bind(me).all()).results;
+  const pend = (await db.prepare("SELECT x.so, x.ma, n.ten, n.pb, x.ngay, x.kieu, x.gio, x.phut, x.ly_do, x.tao, x.trang_thai, x.nguoi_duyet, x.ngay_duyet, x.ly_do_tc, x.duyet_ma FROM xin_muon x LEFT JOIN nv n ON n.ma = x.ma WHERE x.trang_thai IN ('Chờ duyệt','Đang chờ duyệt') AND x.ma != ? ORDER BY x.tao DESC LIMIT 400").bind(me).all()).results;
   return pend.filter(d => duocDuyet(by, me, d)).slice(0, 40).map(d => { const { duyet_ma, ...o } = d; return { ...o, ...requestTextLite(d.ly_do), ...approvalFields(d, by), xm: 1, loai: xmTypeName(d.kieu), tu: d.ngay, den: d.ngay }; });
 }
 

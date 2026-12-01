@@ -956,6 +956,7 @@ var THU = ['Chủ nhật', 'Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', '
 var CACH = { wifi: 'Wi-Fi', qr: 'QR', tay: 'Nhập tay' };
 function api(path, body) {
   var o = body === undefined ? { credentials: 'same-origin' } : { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
+  if (path === '/api/trang-thai') o.cache = 'no-store';
   var retryable = path === '/api/trang-thai' || path === '/api/dang-nhap' || path === '/api/dang-nhap-ql' || path === '/api/qr';
   function wait() { return new Promise(function (resolve) { setTimeout(resolve, 250 + Math.floor(Math.random() * 1251)); }); }
   function run(attempt) {
@@ -981,7 +982,7 @@ function compressRequestPhotos(files, already) {
     img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('Không đọc được ảnh này.')); }; img.src = url;
   }); })).then(function (out) { if (out.reduce(function (n, x) { return n + x.length; }, 0) > 1500000) throw new Error('Tổng dung lượng ảnh sau khi nén quá lớn. Chọn ít ảnh hơn.'); return out; });
 }
-function requestPhotoHtml(photos) { var a = Array.isArray(photos) ? photos : []; return a.length ? '<div class="req-photos">' + a.map(function (src, i) { return '<img data-request-photo="' + i + '" src="' + esc(src) + '" alt="Ảnh đính kèm ' + (i + 1) + '">'; }).join('') + '</div>' : '<p class="faint">Chưa có ảnh đính kèm.</p>'; }
+function requestPhotoHtml(r) { var a = Array.isArray(r && r.anh) ? r.anh : [], hasPhoto = Boolean(r && (r.has_photo || (r.anh && r.anh.length))); return a.length ? '<div class="req-photos">' + a.map(function (src, i) { return '<img data-request-photo="' + i + '" src="' + esc(src) + '" alt="Ảnh đính kèm ' + (i + 1) + '">'; }).join('') + '</div>' : hasPhoto ? '<p class="faint">Đã gửi ảnh đính kèm.</p>' : '<p class="faint">Chưa có ảnh đính kèm.</p>'; }
 function requestPhotoEditorHtml() { return '<div class="req-photos" data-request-photo-editor></div>'; }
 function bindRequestPhotoEditor(sh, photos) {
   var box = sh.querySelector('[data-request-photo-editor]'); if (!box) return;
@@ -999,14 +1000,15 @@ function requestCheckinHtml(checkin, editable) {
 }
 function isBusinessTripRequest(r) { var k = String(r && r.kieu || '').toLowerCase(); return ['cong_sang', 'cong_chieu', 'di_cong_tac', 'cong_tac', 'di_cong', 'cong'].indexOf(k) >= 0 || /công tác/i.test(k); }
 function requestTripCheckinReady(r) { var c = r && r.checkin, lat = c && c.lat != null ? Number(c.lat) : NaN, lng = c && c.lng != null ? Number(c.lng) : NaN, at = c && c.checkedInAt ? Date.parse(String(c.checkedInAt)) : NaN; return !!c && isFinite(lat) && lat >= -90 && lat <= 90 && isFinite(lng) && lng >= -180 && lng <= 180 && isFinite(at); }
-function requestTripEvidenceReady(r) { var photos = Array.isArray(r && r.anh) && r.anh.some(function (x) { return typeof x === 'string' && x.trim(); }); return !!photos && requestTripCheckinReady(r); }
+function requestHasPhoto(r) { return Boolean(r && (r.has_photo || (r.anh && r.anh.length))); }
+function requestTripEvidenceReady(r) { return requestHasPhoto(r) && requestTripCheckinReady(r); }
 function requestTripMissingText(r) {
-  var photos = Array.isArray(r && r.anh) && r.anh.some(function (x) { return typeof x === 'string' && x.trim(); }), gps = requestTripCheckinReady(r);
+  var photos = requestHasPhoto(r), gps = requestTripCheckinReady(r);
   return !photos && !gps ? 'Nhân viên cần thêm ảnh đính kèm và Check-in vị trí trước khi bắt đầu duyệt đơn.' : !photos ? 'Nhân viên cần thêm ảnh đính kèm trước khi bắt đầu duyệt đơn.' : !gps ? 'Nhân viên cần Check-in vị trí trước khi bắt đầu duyệt đơn.' : 'Đã đủ ảnh công tác và Check-in vị trí; đơn có thể bắt đầu duyệt.';
 }
 function requestTripEvidenceHtml(r) {
   if (!isRequestPending(r)) return '';
-  var photos = Array.isArray(r && r.anh) && r.anh.some(function (x) { return typeof x === 'string' && x.trim(); }), gps = requestTripCheckinReady(r), ready = photos && gps;
+  var photos = requestHasPhoto(r), gps = requestTripCheckinReady(r), ready = photos && gps;
   return '<div class="notice' + (ready ? '' : ' warn') + '" style="margin-top:10px"><div><b>' + requestTripMissingText(r) + '</b><small style="display:block;margin-top:4px">Ảnh đính kèm: ' + (photos ? 'Đã gửi' : 'Chưa có') + ' · Check-in vị trí: ' + (gps ? 'Đã hoàn tất' : 'Chưa hoàn tất') + '</small></div></div>';
 }
 function reverseGeocodeAddress(lat, lng) {
@@ -1639,7 +1641,7 @@ function nvView(st) {
   if (T === 'don') {
      if (DU.length) h += '<div class="nvx-sec">Đơn cần bạn duyệt (' + DU.length + ')</div>' + DU.map(function (d) { return '<section class="nvx-card nvx-duyet" data-req-view="approver" data-req-kind="' + (d.xm ? 'xm' : 'don') + '" data-req-so="' + esc(d.so) + '" role="button" tabindex="0"><div class="nvx-row"><span class="who">' + avHtml('', d.ten, 'sm') + '<span><b>' + esc(d.ten || d.ma) + '</b><small>' + esc(String(d.pb || '').split(' · ').pop()) + ' · gửi ' + fDate(d.tao || st.now).slice(0, 5) + '</small></span></span><span class="pill no">' + approvalBadge(d) + '</span></div>' +
       (d.xm ? '<dl class="kv2"><dt>Loại đơn</dt><dd>' + esc(d.loai) + '</dd><dt>Ngày</dt><dd>' + THU[isoDow(d.ngay)] + ', ' + vnD(d.ngay) + '</dd>' + (d.kieu === 'cong_sang' || d.kieu === 'cong_chieu' ? '' : '<dt>' + (d.kieu === 'muon' ? 'Dự kiến đến' : 'Dự kiến về') + '</dt><dd>' + esc(d.gio || '') + (d.phut ? '<small class="sub">' + (d.kieu === 'muon' ? 'muộn ' : 'sớm ') + d.phut + ' phút</small>' : '') + '</dd>') + (d.ly_do ? '<dt>Lý do</dt><dd>' + esc(d.ly_do) + '</dd>' : '') + '</dl>' : '<dl class="kv2"><dt>Loại nghỉ</dt><dd>' + esc(d.loai) + '</dd>' + (d.ngayTrucCN && d.ngayNghiBuT7 ? '<dt>Ngày trực Chủ nhật</dt><dd>' + vnD(d.ngayTrucCN) + '</dd><dt>Ngày nghỉ bù Thứ 7</dt><dd>' + vnD(d.ngayNghiBuT7) + '</dd>' : '<dt>Thời gian</dt><dd><span class="nw">' + vnD(d.tu) + '</span>' + (d.den !== d.tu ? ' – <span class="nw">' + vnD(d.den) + '</span>' : '') + (d.so_ngay ? '<small class="sub">' + leaveNum(d.so_ngay) + ' ngày</small>' : '') + '</dd>') + (d.ly_do ? '<dt>Lý do</dt><dd>' + esc(d.ly_do) + '</dd>' : '') + (d.ngayTrucCN && d.ngayNghiBuT7 ? '' : '<dt>Phụ trách thay</dt><dd>' + (d.ban_giao ? esc(String(d.ban_giao).split('|')[1] || d.ban_giao) : '<span class="muted" style="font-weight:500">Chưa chọn</span>') + '</dd>') + '</dl>') + approvalTrailHtml(d) +
-      (d.xm && isBusinessTripRequest(d) ? requestTripEvidenceHtml(d) + requestCheckinHtml(d.checkin, false) : '') + requestPhotoHtml(d.anh) + (d.currentApproverId === st.me.ma ? '<div class="nvx-2"><button class="btn pri" data-dy="' + esc(d.so) + '"' + (d.xm && isBusinessTripRequest(d) && !requestTripEvidenceReady(d) ? ' disabled title="' + esc(requestTripMissingText(d)) + '"' : '') + '>Duyệt</button><button class="btn" data-dn="' + esc(d.so) + '">Từ chối</button></div><div class="dy-f" id="dyf-' + esc(d.so) + '"></div>' : '') + '</section>'; }).join('');
+      (d.xm && isBusinessTripRequest(d) ? requestTripEvidenceHtml(d) + requestCheckinHtml(d.checkin, false) : '') + requestPhotoHtml(d) + (d.currentApproverId === st.me.ma ? '<div class="nvx-2"><button class="btn pri" data-dy="' + esc(d.so) + '"' + (d.xm && isBusinessTripRequest(d) && !requestTripEvidenceReady(d) ? ' disabled title="' + esc(requestTripMissingText(d)) + '"' : '') + '>Duyệt</button><button class="btn" data-dn="' + esc(d.so) + '">Từ chối</button></div><div class="dy-f" id="dyf-' + esc(d.so) + '"></div>' : '') + '</section>'; }).join('');
      var DS = { 'Chờ duyệt': 'no', 'Đang chờ duyệt': 'no', 'Đã duyệt': 'ok', 'Từ chối': 'err', 'Đã hủy': 'inf' };
      var XC = st.xm_cfg || {}; h += '<div id="push-hint"></div>';
      h += '<div class="xm-act td-create"><button class="nvx-big" id="don-mo" style="min-height:52px;font-size:16px">+ Tạo đơn</button></div>' +
@@ -2175,7 +2177,7 @@ function nvBind(st, X) {
   function openRequest(kind, so, group) {
     var r = requestFind(kind, so, group); if (!r) return;
     var isXm = kind === 'xm' || r.xm, isDk = !!r.dk, k = String(r.kieu || ''), trip = isXm && isBusinessTripRequest(r), own = group === 'own', editableTrip = own && trip && isRequestPending(r), title = isDk ? (r.dk.kieu === 'lt' ? 'Đơn làm thêm giờ ' : 'Đơn đổi ca ') + r.so : isXm ? 'Đơn đi muộn, về sớm, công tác ' + r.so : 'Đơn nghỉ ' + r.so;
-    if (r.has_photo && !(r.anh || []).length && !r._photoLoading && !r._photoFailed) {
+    if (requestHasPhoto(r) && !(r.anh && r.anh.length) && !r._photoLoading && !r._photoFailed) {
       r._photoLoading = true; openSheet(title, '<div class="msg inf">Đang tải ảnh đính kèm…</div>');
       api('/api/request-photo?kind=' + encodeURIComponent(isXm ? 'xm' : 'don') + '&so=' + encodeURIComponent(r.so)).then(function (j) {
         r._photoLoading = false; if (j.ok) r.anh = Array.isArray(j.anh) ? j.anh : []; else { r._photoFailed = true; r.anh = []; }
@@ -2202,7 +2204,7 @@ function nvBind(st, X) {
     if (r.ngay_duyet) h += '<dt>Ngày duyệt</dt><dd>' + vnD(r.ngay_duyet) + '</dd>';
     if (r.ly_do) h += '<dt>Lý do</dt><dd>' + esc(r.ly_do) + '</dd>';
     if (r.ly_do_tc) h += '<dt>Lý do từ chối</dt><dd class="bad-t">' + esc(r.ly_do_tc) + '</dd>';
-    h += '</dl>' + approvalTrailHtml(r) + '<h3 style="font-size:14px;margin:14px 0 4px">Ảnh đính kèm</h3>' + requestPhotoHtml(r.anh);
+    h += '</dl>' + approvalTrailHtml(r) + '<h3 style="font-size:14px;margin:14px 0 4px">Ảnh đính kèm</h3>' + requestPhotoHtml(r);
     if (trip) h += requestTripEvidenceHtml(r);
     if (editableTrip) h += '<label class="lbl" for="req-photos-upload">Thêm ảnh công tác</label><input class="req-upload" type="file" id="req-photos-upload" accept="image/*" multiple><small class="faint">Ảnh được thu nhỏ và nén trên thiết bị trước khi gửi.</small><button type="button" class="btn pri full" id="req-upload-send" style="margin-top:8px">Tải ảnh lên</button><div id="req-upload-result"></div>';
     if (trip) h += requestCheckinHtml(r.checkin, editableTrip);
@@ -2292,7 +2294,7 @@ function nvBind(st, X) {
   }
   function tbRouteRequest(x, type, id) {
     var title = String(x.tieu_de || '').trim(), kind = type === 'xm' || /^XM-/i.test(String(id || '')) || /^(?:đơn đi muộn|đơn về sớm|đơn công tác|đi muộn|về sớm|công tác)/i.test(title) ? 'xm' : 'don', own = (kind === 'xm' ? st.xm || [] : st.don || []).filter(function (r) { return String(r.so) === String(id); })[0], review = (st.duyet || []).filter(function (r) { return String(r.so) === String(id); })[0], req = own || review, group = own ? 'own' : 'approver';
-    closeSheet(); NVT.tab = 'don'; NVT.sub = ''; try { sessionStorage.setItem('nv-tab', 'don'); } catch (e) { } nvView(st); scrTop(0);
+    closeSheet(); NVT.tab = 'don'; NVT.sub = ''; try { sessionStorage.setItem('nv-tab', 'don'); } catch (e) { } nvView(st); scrTop(0); appSilentRefresh();
     setTimeout(function () {
       var card = Array.prototype.filter.call(app.querySelectorAll('[data-req-view][data-req-so]'), function (el) { return el.getAttribute('data-req-kind') === kind && el.getAttribute('data-req-so') === String(id); })[0];
       if (card) { try { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { card.scrollIntoView(); } card.classList.add('tb-target'); setTimeout(function () { card.classList.remove('tb-target'); }, 1800); }
@@ -2317,7 +2319,7 @@ function nvBind(st, X) {
     if (pop && !document.querySelector('.tbp')) { TB_SEEN.push(pop.id); var pd = pop.loai === 'vb' && st.vb && (st.vb.ds || []).filter(function (z) { return z.id === pop.ref; })[0], ov = document.createElement('div'); ov.className = 'tbp'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
       ov.innerHTML = '<div class="tbp-c">' + (pop.co_anh ? '<img src="/api/tb-anh?id=' + encodeURIComponent(pop.id) + '" alt="">' : '') + '<div class="tbp-b"><span class="tbp-k">' + ni('bell', 15) + 'Thông báo từ công ty</span><h3>' + esc(pop.tieu_de) + '</h3><p>' + esc(pop.noi_dung || '') + '</p></div><div class="tbp-f">' + (pd && pd.fid ? '<a class="btn" href="/api/vb-file?id=' + encodeURIComponent(pd.fid) + '" target="_blank" rel="noopener">Xem tài liệu</a>' : '<button type="button" class="btn" data-tbp="sau">Để sau</button>') + '<button type="button" class="btn pri" data-tbp="ok">Đã xem</button></div></div>';
       document.body.appendChild(ov); ov.querySelectorAll('[data-tbp]').forEach(function (b) { b.onclick = function () { if (b.getAttribute('data-tbp') === 'ok') { tbDoc(pop); tbBadge(); } ov.remove(); }; }); var fb = ov.querySelector('[data-tbp="ok"]'); if (fb) fb.focus(); } }
-  function closeSheet() { qrStop(); var lov = document.querySelector('.lk-ov'); if (lov) lov.remove(); sh.classList.remove('on', 'full', 'dt'); setTimeout(function () { sh.hidden = true; if (REFRESH_DEFERRED) { REFRESH_DEFERRED = false; appSilentRefresh(); } }, 180); }
+  function closeSheet() { qrStop(); var lov = document.querySelector('.lk-ov'); if (lov) lov.remove(); sh.classList.remove('on', 'full', 'dt'); if (REFRESH_DEFERRED) { sh.hidden = true; REFRESH_DEFERRED = false; appSilentRefresh(); return; } setTimeout(function () { sh.hidden = true; if (REFRESH_DEFERRED) { REFRESH_DEFERRED = false; appSilentRefresh(); } }, 180); }
   app.onclick = function (e) { var img = e.target.closest && e.target.closest('[data-request-photo]'); if (img) { e.stopPropagation(); requestLightbox(img.src); return; } var card = e.target.closest && e.target.closest('[data-req-view]'); if (!card || e.target.closest('button,a,input,textarea,select')) return; openRequest(card.getAttribute('data-req-kind'), card.getAttribute('data-req-so'), card.getAttribute('data-req-view')); };
   app.onkeydown = function (e) { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('[data-req-view]')) { e.preventDefault(); openRequest(e.target.getAttribute('data-req-kind'), e.target.getAttribute('data-req-so'), e.target.getAttribute('data-req-view')); } };
   sh.querySelectorAll('[data-close]').forEach(function (b) { b.onclick = function (ev) { if (b.classList.contains('bd')) { var form = sh.querySelector('#sh-b .nvx-form'), pn = sh.querySelector('.pn'); if (ev.target !== b || form && form.scrollTop > 0 || pn && pn.scrollTop > 0) return; } closeSheet(); }; });
@@ -2391,7 +2393,7 @@ function nvBind(st, X) {
   app.querySelectorAll('[data-ld]').forEach(function (b) { b.onclick = function () {
     var iso = b.getAttribute('data-ld'), LE = leMap(HS), rows = [], dn = (st.don || []).filter(function (d) { return !d.dk && d.trang_thai !== 'Đã hủy' && d.trang_thai !== 'Từ chối' && iso >= d.tu && iso <= d.den; })[0], body = '';
     if (LE[iso]) { body += '<div class="nvx-ldh hol"><b>' + esc(LE[iso]) + '</b><span>Ngày nghỉ lễ, tết theo lịch của công ty – nghỉ, vẫn hưởng lương ngày đó.</span></div>'; if (dn) body += '<p class="nvx-note">Đơn nghỉ của bạn trùng ngày lễ nên ngày này không trừ phép.</p>'; }
-    else if (dn) { var DS = { 'Chờ duyệt': 'no', 'Đang chờ duyệt': 'no', 'Đã duyệt': 'ok' }; body += '<div class="nvx-ldh leave"><b>' + esc(dn.loai) + '</b><span class="pill ' + (DS[dn.trang_thai] || 'inf') + '">' + approvalBadge(dn) + '</span></div><dl class="kv2 nvx-dd"><dt>Số đơn</dt><dd>' + esc(dn.so) + '</dd><dt>Thời gian</dt><dd>' + vnD(dn.tu) + (dn.den !== dn.tu ? ' – ' + vnD(dn.den) : '') + (dn.buoi ? ' · Buổi ' + (dn.buoi === 'sang' ? 'sáng' : 'chiều') : '') + '</dd>' + (dn.so_ngay != null ? '<dt>Số ngày</dt><dd>' + leaveNum(dn.so_ngay) + '</dd>' : '') + (dn.ly_do ? '<dt>Lý do</dt><dd>' + esc(dn.ly_do) + '</dd>' : '') + '<dt>' + (isRequestPending(dn) ? 'Cấp đang duyệt' : 'Người duyệt') + '</dt><dd>' + esc(approvalCurrentName(dn) || dn.nguoi_duyet || 'Chưa ghi nhận') + '</dd>' + (dn.ban_giao ? '<dt>Phụ trách thay</dt><dd>' + esc(String(dn.ban_giao).split('|')[1] || dn.ban_giao) + '</dd>' : '') + (dn.ngay_duyet ? '<dt>Ngày duyệt</dt><dd>' + vnD(dn.ngay_duyet) + '</dd>' : '') + '</dl>' + approvalTrailHtml(dn) + requestPhotoHtml(dn.anh) + '<button type="button" class="btn full" data-tab-go="don" style="margin-top:12px">Xem ở mục Đơn</button>'; }
+    else if (dn) { var DS = { 'Chờ duyệt': 'no', 'Đang chờ duyệt': 'no', 'Đã duyệt': 'ok' }; body += '<div class="nvx-ldh leave"><b>' + esc(dn.loai) + '</b><span class="pill ' + (DS[dn.trang_thai] || 'inf') + '">' + approvalBadge(dn) + '</span></div><dl class="kv2 nvx-dd"><dt>Số đơn</dt><dd>' + esc(dn.so) + '</dd><dt>Thời gian</dt><dd>' + vnD(dn.tu) + (dn.den !== dn.tu ? ' – ' + vnD(dn.den) : '') + (dn.buoi ? ' · Buổi ' + (dn.buoi === 'sang' ? 'sáng' : 'chiều') : '') + '</dd>' + (dn.so_ngay != null ? '<dt>Số ngày</dt><dd>' + leaveNum(dn.so_ngay) + '</dd>' : '') + (dn.ly_do ? '<dt>Lý do</dt><dd>' + esc(dn.ly_do) + '</dd>' : '') + '<dt>' + (isRequestPending(dn) ? 'Cấp đang duyệt' : 'Người duyệt') + '</dt><dd>' + esc(approvalCurrentName(dn) || dn.nguoi_duyet || 'Chưa ghi nhận') + '</dd>' + (dn.ban_giao ? '<dt>Phụ trách thay</dt><dd>' + esc(String(dn.ban_giao).split('|')[1] || dn.ban_giao) + '</dd>' : '') + (dn.ngay_duyet ? '<dt>Ngày duyệt</dt><dd>' + vnD(dn.ngay_duyet) + '</dd>' : '') + '</dl>' + approvalTrailHtml(dn) + requestPhotoHtml(dn) + '<button type="button" class="btn full" data-tab-go="don" style="margin-top:12px">Xem ở mục Đơn</button>'; }
     else if (X.L) { var r = X.L.d.filter(function (x) { return x.ngay === iso; })[0]; if (r) body += '<div class="lk-day">' + lParts(X.L, r.ca).map(function (x) { return '<div class="it" style="--c:' + x.mau + '"><span><b>' + esc(x.kh ? (LKKH[r.ca] || x.ten) : (x.ten || x.id)) + '</b><small>' + esc(x.kh ? x.ten : x.vao + '–' + x.ra + (x.gio ? ' · ' + String(x.gio).replace('.', ',') + ' giờ' : '') + (lSomT(x, lDow(iso)) ? ' · ' + lSomT(x, lDow(iso)) : '')) + '</small></span></div>'; }).join('') + '</div>'; }
     openSheet(THU[isoDow(iso)] + ', ' + vnD(iso), body || '<p class="nvx-note">Không có ghi chú.</p>');
     var g = sh.querySelector('[data-tab-go]'); if (g) g.onclick = function () { closeSheet(); NVT.tab = 'don'; nvView(st); scrTop(0); };
