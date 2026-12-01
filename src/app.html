@@ -956,8 +956,15 @@ var THU = ['Chủ nhật', 'Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', '
 var CACH = { wifi: 'Wi-Fi', qr: 'QR', tay: 'Nhập tay' };
 function api(path, body) {
   var o = body === undefined ? { credentials: 'same-origin' } : { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
-  return fetch(path, o).then(function (r) { return r.json().catch(function () { return { ok: false, loi: 'Máy chủ trả lời không đúng (mã ' + r.status + ').' }; }).then(function (j) { j._status = r.status; return j; }); })
-    .catch(function () { return { ok: false, loi: 'Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.', _status: 0 }; });
+  var retryable = path === '/api/trang-thai' || path === '/api/dang-nhap' || path === '/api/dang-nhap-ql' || path === '/api/qr';
+  function wait() { return new Promise(function (resolve) { setTimeout(resolve, 250 + Math.floor(Math.random() * 1251)); }); }
+  function run(attempt) {
+    return fetch(path, o).then(function (r) {
+      if (retryable && (r.status === 502 || r.status === 503 || r.status === 504) && attempt < 2) return wait().then(function () { return run(attempt + 1); });
+      return r.json().catch(function () { return { ok: false, loi: 'Máy chủ trả lời không đúng (mã ' + r.status + ').' }; }).then(function (j) { j._status = r.status; return j; });
+    }, function () { if (retryable && attempt < 2) return wait().then(function () { return run(attempt + 1); }); throw new Error('network'); });
+  }
+  return run(0).catch(function () { return { ok: false, loi: 'Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.', _status: 0 }; });
 }
 function compressRequestPhotos(files, already) {
   var list = Array.prototype.slice.call(files || []); if (!list.length) return Promise.resolve([]);
@@ -2168,6 +2175,14 @@ function nvBind(st, X) {
   function openRequest(kind, so, group) {
     var r = requestFind(kind, so, group); if (!r) return;
     var isXm = kind === 'xm' || r.xm, isDk = !!r.dk, k = String(r.kieu || ''), trip = isXm && isBusinessTripRequest(r), own = group === 'own', editableTrip = own && trip && isRequestPending(r), title = isDk ? (r.dk.kieu === 'lt' ? 'Đơn làm thêm giờ ' : 'Đơn đổi ca ') + r.so : isXm ? 'Đơn đi muộn, về sớm, công tác ' + r.so : 'Đơn nghỉ ' + r.so;
+    if (r.has_photo && !(r.anh || []).length && !r._photoLoading && !r._photoFailed) {
+      r._photoLoading = true; openSheet(title, '<div class="msg inf">Đang tải ảnh đính kèm…</div>');
+      api('/api/request-photo?kind=' + encodeURIComponent(isXm ? 'xm' : 'don') + '&so=' + encodeURIComponent(r.so)).then(function (j) {
+        r._photoLoading = false; if (j.ok) r.anh = Array.isArray(j.anh) ? j.anh : []; else { r._photoFailed = true; r.anh = []; }
+        openRequest(kind, so, group);
+      });
+      return;
+    }
     var h = '<dl class="kv2 nvx-dd">';
     if (isXm) {
       var name = ({ muon: 'Đi muộn', som: 'Về sớm', cong_sang: 'Công tác sáng', cong_chieu: 'Công tác chiều', di_cong_tac: 'Đi công tác', cong_tac: 'Đi công tác', di_cong: 'Đi công tác', cong: 'Công tác cả ngày' })[k.toLowerCase()] || (/công tác/i.test(k) ? k : 'Đi muộn, về sớm, công tác');
@@ -2656,30 +2671,30 @@ var REFRESH_BUSY = false, REFRESH_DEFERRED = false, APP_REFRESH_TIMER = null;
 function appHasOpenModal() { var sh = $('#sheet'); return !!((sh && !sh.hidden) || document.querySelector('.tbp,.req-lightbox,.nvx-doc,.nvx-vb')); }
 function appSilentRefresh() {
   if (ROUTE !== 'nv' && ROUTE !== 'q') return;
-  if (document.visibilityState !== 'visible') return;
+  if (document.hidden || document.visibilityState !== 'visible') return;
   if (appHasOpenModal()) { REFRESH_DEFERRED = true; return; }
   if (REFRESH_BUSY) return; REFRESH_BUSY = true;
   api('/api/trang-thai').then(function (st) {
     if (appHasOpenModal()) { REFRESH_DEFERRED = true; return; }
-    if (document.visibilityState !== 'visible' || (ROUTE !== 'nv' && ROUTE !== 'q')) return;
+    if (document.hidden || document.visibilityState !== 'visible' || (ROUTE !== 'nv' && ROUTE !== 'q')) return;
     if (!st.ok || !st.me) { boot(); return; }
     var sc = $('.nvx-scr'), y = sc ? sc.scrollTop : 0; document.title = 'HRM-VCS'; nvView(st); var sc2 = $('.nvx-scr'); if (sc2) sc2.scrollTop = y;
   }).finally(function () { REFRESH_BUSY = false; });
 }
 function appScheduleRefresh() {
   if (APP_REFRESH_TIMER) clearTimeout(APP_REFRESH_TIMER);
-  if (ROUTE !== 'nv' && ROUTE !== 'q' || document.visibilityState !== 'visible') { APP_REFRESH_TIMER = null; return; }
+  if (ROUTE !== 'nv' && ROUTE !== 'q' || document.hidden || document.visibilityState !== 'visible') { APP_REFRESH_TIMER = null; return; }
   APP_REFRESH_TIMER = setTimeout(function () {
     APP_REFRESH_TIMER = null;
-    if (document.visibilityState === 'visible' && !appHasOpenModal()) appSilentRefresh();
+    if (!document.hidden && document.visibilityState === 'visible' && !appHasOpenModal()) appSilentRefresh();
     appScheduleRefresh();
-  }, 20000 + Math.floor(Math.random() * 10000));
+  }, 20000 + Math.floor(Math.random() * 10000) + Math.floor(Math.random() * 4000));
 }
 document.addEventListener('visibilitychange', function () {
-  if (document.visibilityState === 'visible') { appSilentRefresh(); appScheduleRefresh(); }
+  if (!document.hidden && document.visibilityState === 'visible') { appSilentRefresh(); appScheduleRefresh(); }
   else if (APP_REFRESH_TIMER) { clearTimeout(APP_REFRESH_TIMER); APP_REFRESH_TIMER = null; }
 });
-window.addEventListener('focus', appSilentRefresh);
+window.addEventListener('focus', function () { if (!document.hidden) appSilentRefresh(); });
 appScheduleRefresh();
 
 /* ================= MÀN HÌNH CHUNG (/tram) ================= */

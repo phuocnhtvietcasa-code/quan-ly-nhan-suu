@@ -12155,8 +12155,22 @@ if (typeof module !== 'undefined') module.exports = XW;
    var WF_DEMO = window.QTT_WF_DEMO || '';
   function wfOn(u) { return !!(u && u.wf && u.wf.url && u.wf.key); }
   function wfLog(u, txt, ok) { var w = u.wf; w.log = w.log || []; w.log.unshift({ at: nowVn(), txt: txt, ok: ok !== false }); if (w.log.length > 30) w.log.length = 30; }
+  function fetchWithRetry(input, options) {
+    var waits = [300, 800, 1800], attempt = 0;
+    function pause(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
+    function run() {
+      return fetch(input, options).then(function (r) {
+        if ((r.status === 502 || r.status === 503 || r.status === 504) && attempt < waits.length) { var ms = waits[attempt++] + Math.floor(Math.random() * 250); return pause(ms).then(run); }
+        return r;
+      }, function (e) {
+        if (attempt < waits.length) { var ms = waits[attempt++] + Math.floor(Math.random() * 250); return pause(ms).then(run); }
+        throw e;
+      });
+    }
+    return run();
+  }
   function wfCall(u, path, body) {
-    var w = u.wf; return fetch(w.url.replace(/\/+$/, '') + '/api/sync/' + path, { method: body ? 'POST' : 'GET', headers: Object.assign({ authorization: 'Bearer ' + w.key }, body ? { 'content-type': 'application/json' } : {}), body: body ? JSON.stringify(body) : undefined })
+    var w = u.wf; return fetchWithRetry(w.url.replace(/\/+$/, '') + '/api/sync/' + path, { method: body ? 'POST' : 'GET', headers: Object.assign({ authorization: 'Bearer ' + w.key }, body ? { 'content-type': 'application/json' } : {}), body: body ? JSON.stringify(body) : undefined })
       .then(function (r) { return r.json().catch(function () { return { ok: false, loi: 'Máy chủ trả lời không đúng (mã ' + r.status + ')' }; }); },
         function () { throw new Error('Không kết nối được máy chủ chấm công. Kiểm tra địa chỉ, mạng Internet' + (location.protocol === 'file:' ? '' : ', hoặc tường lửa của trình duyệt') + '.'); })
       .then(function (j) { if (!j.ok) throw new Error(j.loi || 'Máy chủ báo lỗi'); return j; });
@@ -12456,12 +12470,15 @@ if (typeof module !== 'undefined') module.exports = XW;
      Công ty đã nối máy chủ: tự đồng bộ ngay khi mở phần mềm / vừa nối, ~15 giây sau mỗi thay đổi dữ liệu (tối đa 1 lần/phút),
      và 5 phút một lần khi đang mở phần mềm. Chỉ chạy với tài khoản có quyền sửa Chấm công Wi‑Fi; lỗi mạng thì tự thử lại lần sau.
      Nút "Đồng bộ ngay" vẫn giữ khi cần lấy dữ liệu tức thì. ----- */
-  var WF_BUSY = 0, WF_AUTO = { dirty: 0, err: {} };
+  var WF_BUSY = 0, WF_AUTO = { dirty: 0, err: {} }, SYNC_IN_FLIGHT = null;
   function wfSync(u) {
     if (u._wfP) return u._wfP;
-    WF_BUSY++; var end = function () { WF_BUSY--; u._wfP = null; u._wfAuto = Date.now(); };
-    u._wfP = wfSync0(u).then(function (r) { if (u.wf) u.wf.atTs = Date.now(); end(); return r; }, function (er) { end(); throw er; });
-    return u._wfP;
+    var previous = SYNC_IN_FLIGHT || Promise.resolve();
+    var end = function () { WF_BUSY--; u._wfP = null; u._wfAuto = Date.now(); };
+    var p = previous.catch(function () { }).then(function () { WF_BUSY++; return wfSync0(u); }).then(function (r) { if (u.wf) u.wf.atTs = Date.now(); end(); return r; }, function (er) { end(); throw er; });
+    u._wfP = p; SYNC_IN_FLIGHT = p;
+    p.then(function () { if (SYNC_IN_FLIGHT === p) SYNC_IN_FLIGHT = null; }, function () { if (SYNC_IN_FLIGHT === p) SYNC_IN_FLIGHT = null; });
+    return p;
   }
   function wfAutoMark(force) { if (force || !WF_BUSY) WF_AUTO.dirty = WF_AUTO.dirty || Date.now(); } // gọi từ saveUnits (app.js)
   function wfAutoOk() {
@@ -12546,7 +12563,7 @@ if (typeof module !== 'undefined') module.exports = XW;
   ACTS['bs-ok'] = function (a) { var u = unitById(a.getAttribute('data-u')); if (!u) return; var w = u.wf = u.wf || {}, k = a.getAttribute('data-k'); w.bsnX = w.bsnX || {}; if (w.bsn && w.bsn[k]) w.bsnX[k] = w.bsn[k].at; bcX(u).v++; u._bc = {}; saveUnits(); render(); toast('Đã đánh dấu xử lý – ô công hết góc đỏ'); };
   function wfDemoGet(path, body) {
     if (!WF_DEMO) return Promise.reject(new Error('Máy chủ bản thử chưa được cấu hình.'));
-    return fetch(WF_DEMO + '/api/demo/' + path, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : undefined)
+    return fetchWithRetry(WF_DEMO + '/api/demo/' + path, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : undefined)
       .then(function (r) { return r.json(); }, function () { throw new Error('Không kết nối được máy chủ bản thử – kiểm tra mạng Internet.'); })
       .then(function (j) { if (!j.ok) throw new Error(j.loi || 'Máy chủ bản thử báo lỗi'); return j; });
   }
@@ -23742,7 +23759,7 @@ var cur = ndSnap(u), out = cur, sd = { n: 0, kept: 0 };
     go.addEventListener('click', function () {
       var url = $('#gdUrl', m).value.trim(); if (!/^https:\/\/(drive|docs)\.google\.com\//i.test(url)) { msg.textContent = 'Dán link bắt đầu bằng https://drive.google.com/ hoặc https://docs.google.com/spreadsheets/'; return; }
       if (!ok.checked) return; msg.textContent = ''; go.disabled = true; go.textContent = 'Đang tải…';
-      fetch(SV.api + 'tai-link', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: url }) }).then(function (r) {
+      fetchWithRetry(SV.api + 'tai-link', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: url }) }).then(function (r) {
         if (!r.ok || /json/.test(r.headers.get('content-type') || '')) return r.json().catch(function () { return { loi: 'Máy chủ trả lời không đúng (mã ' + r.status + ').' }; }).then(function (j) { throw new Error(j.loi || 'Chưa tải được file.'); });
         var nm = decodeURIComponent(r.headers.get('x-ten-file') || 'Google-Drive'); return r.blob().then(function (b) { return { b: b, nm: nm }; });
       }).then(function (x) {
@@ -23846,7 +23863,7 @@ var cur = ndSnap(u), out = cur, sd = { n: 0, kept: 0 };
   var SV_LS = 'qtt-sv-kv', SV_KEYS = ['settings', 'units', 'done', 'ndhist'];
   function svApi(path, body) {
     var o = { method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', headers: body === undefined ? {} : { 'content-type': 'application/json' } }; if (body !== undefined) o.body = JSON.stringify(body);
-    return fetch(SV.api + path, o).then(function (r) { return r.json().catch(function () { return { ok: false, loi: 'Máy chủ trả lời không đúng (mã ' + r.status + ').' }; }).then(function (j) { j._st = r.status; return j; }); }, function () { return { ok: false, loi: 'Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.', _st: 0 }; });
+    return fetchWithRetry(SV.api + path, o).then(function (r) { return r.json().catch(function () { return { ok: false, loi: 'Máy chủ trả lời không đúng (mã ' + r.status + ').' }; }).then(function (j) { j._st = r.status; return j; }); }, function () { return { ok: false, loi: 'Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.', _st: 0 }; });
   }
   function svKvLoad() { try { SV.kv = JSON.parse(localStorage.getItem(SV_LS) || '{}') || {}; } catch (e) { SV.kv = {}; } }
   function svKvSave() { try { localStorage.setItem(SV_LS, JSON.stringify(SV.kv)); } catch (e) { } }

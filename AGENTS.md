@@ -10,6 +10,7 @@
 ## Critical traps and invariants
 
 - Never import large `.html` files or `demo-*.js` directly into `src/worker.js`. The Free plan has a 10ms CPU limit; load them through `env.ASSETS`.
+- Keep Worker request CPU below 10ms and exclude base64 images from bulk payloads; fetch images only for a single-record detail.
 - Always pass `{ html: true }` when injecting or replacing `<script>` content with `HTMLRewriter`.
 - `src/worker.js` has both demo and production D1 route blocks for `don-cap-nhat`, `xm-cap-nhat`, `cong`, and `cham`. Update both blocks consistently for any API fix.
 - Preserve `suaTay` manual timesheet locks (`timesheetMerge`), ZKTeco sync (`/api/sync/cham`), and `canModifyOwnReq` employee edit/cancel rules.
