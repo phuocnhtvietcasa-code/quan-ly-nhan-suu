@@ -22,3 +22,11 @@
 ## Editing rules
 
 - Make minimal, surgical edits only. Never rewrite untouched sections of the large HTML files.
+
+## Lỗi từng gặp cần tránh
+- **Không đọc toàn bộ tệp lớn:** Tuyệt đối không đọc nguyên tệp `src/phan-mem.html` (>12.000 dòng) hay `src/app.html`. Luôn dùng `rg -n` / `Select-String` tìm vị trí khớp và chỉ đọc khoảng `±40–60` dòng xung quanh.
+- **Bảo toàn cấu trúc mảng chấm công `ct`:** Giữ nguyên thứ tự phần tử `[vao, ra, muon, som, gio_cong, tang_ca]`; không đổi ý nghĩa các chỉ số cũ khi thêm hiển thị mới.
+- **Giữ nguyên ký hiệu công trên lưới:** Trên bảng công quản trị (`phan-mem.html`), giữ ký hiệu công (`X`, `CT`, `X/2`, `PN`, `L`) ở dòng trên; trên app nhân viên (`app.html`), giữ lịch công chỉ hiện ký hiệu gọn như ban đầu.
+- **Chống tràn RAM 128 MB trên Worker D1 (`src/worker.js`):** Mọi truy vấn lấy danh sách `don` / `xin_muon` phải dùng `requestListColumns(...)` để lọc bỏ chuỗi ảnh base64 trong `ly_do` ngay từ SQLite; chỉ đọc `ly_do` đầy đủ ở API xem chi tiết/duyệt từng đơn.
+- **Kiểm tra cú pháp bắt buộc trước khi kết thúc:** Chạy `node --check src/worker.js` nếu sửa Worker, và kiểm tra biên dịch khối `<script>` bằng `new Function(...)` nếu sửa `src/app.html` hoặc `src/phan-mem.html`.
+- **Quy tắc tự cập nhật kinh nghiệm:** Chỉ khi người dùng sửa sai lỗi của lượt trước hoặc nhắc cụm từ `"ghi nhớ lỗi này"` / `"rút kinh nghiệm"`, hãy tự động bổ sung đúng 1 gạch đầu dòng ngắn gọn (dưới 25 từ, không trùng ý đã có) vào cuối mục `## Lỗi từng gặp cần tránh` của `AGENTS.md` ngay trong lượt sửa code đó.
