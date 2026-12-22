@@ -2243,6 +2243,7 @@ async function api(req, env, url) {
     const offices = await officeIPs(db, cfg, now);
     const o = { ok: true, ver: VER, demo, setup: isSetup, ten_cty: cfg.ten_cty, che_do: cfg.che_do, ip: cfg.hien_ip === '1' ? ip : null, ip_loai: ipKind(ip), wifi: matchOffice(ip, offices), co_ip_vp: offices.some(r => r.hieu_luc), now };
     const hidden = s ? await anSet(db, s.nv.ma) : new Set();
+    o.an_n = hidden.size;
     if (s) {
       o.me = { ma: s.nv.ma, ten: s.nv.ten };
       { const q = demo ? demoQtOf(s.nv.ma) : (s.nv.co_mk ? qtOf(s.nv) : null); if (q) o.me.qt = { r: q.r, t: q.t }; if (s.nv.co_mk) o.me.mk = 1; if (s.nv.mk_doi) o.me.doi_mk = 1; } // 13/11: một tài khoản – quyền quản trị, mật khẩu
@@ -2562,18 +2563,56 @@ async function api(req, env, url) {
     const hidden = await anSet(db, me), hiddenLists = { don_cho: cho, don_xong: xong }; anLoc(hidden, hiddenLists, ['don_cho', 'don_xong']);
     return json({ ok: true, hom_nay: today, ds: tv.map(ma => ({ ma, ten: BY[ma].ten, pb: BY[ma].pb, cd: BY[ma].cd, truong: BY[ma].truong, anh: av[ma] || 0, vao: (pun[ma] || {}).vao || '', ra: (pun[ma] || {}).ra || '', nghi: nghi[ma] || '', cho: choMa[ma] ? 1 : 0 })), don_cho: hiddenLists.don_cho, don_xong: hiddenLists.don_xong, cong });
   }
-  if (p === '/api/an-don' && req.method === 'POST') {
+  if (p === '/api/an-don' && (req.method === 'GET' || req.method === 'POST')) {
     const s = await session(db, req, 'nv'); if (!s) return bad('Phiên đăng nhập đã hết. Đăng nhập lại.', 401);
-    const so = String(body.so || '').trim().slice(0, 60); if (!so) return bad('Thiếu số đơn.');
-    let table = '', row = null;
-    for (const t of ['don', 'xin_muon', 'don_khac']) { row = await db.prepare('SELECT * FROM ' + t + ' WHERE so = ?').bind(so).first(); if (row) { table = t; break; } }
-    if (!row || row.ma !== s.nv.ma) return bad('Không tìm thấy đơn của bạn.', 404);
-    let huy = 0;
-    const pending = row.trang_thai === 'Chờ duyệt' || row.trang_thai === 'Đang chờ duyệt' || row.trang_thai === 'Chờ đồng ý';
-    const cancelAllowed = !['don', 'xin_muon'].includes(table) || canModifyOwnReq(row);
-    if (pending && cancelAllowed) { const res = await db.prepare("UPDATE " + table + " SET trang_thai = 'Đã hủy', cap_nhat = ? WHERE so = ? AND ma = ? AND trang_thai = ?").bind(now, so, s.nv.ma, row.trang_thai).run(); if (res.meta && res.meta.changes) huy = 1; }
-    await db.prepare('INSERT INTO an_don (ma, so, at) VALUES (?, ?, ?) ON CONFLICT(ma, so) DO UPDATE SET at = excluded.at').bind(s.nv.ma, so, now).run();
-    return json({ ok: true, huy });
+    const me = upMa(s.nv.ma);
+    if (req.method === 'POST') {
+      const so = String(body.so || '').trim().slice(0, 60); if (!so) return bad('Thiếu số đơn.');
+      const unhide = body.an === 0 || body.an === false;
+      if (unhide) { await db.prepare('DELETE FROM an_don WHERE ma = ? AND so = ?').bind(s.nv.ma, so).run(); return json({ ok: true, an: 0, huy: 0 }); }
+      let table = '', row = null;
+      for (const t of ['don', 'xin_muon', 'don_khac']) {
+        const select = t === 'don' ? `SELECT so, ma, loai, tu, den, so_ngay, ${requestListColumns('don')}, trang_thai, nguoi_duyet, ngay_duyet, ly_do_tc FROM don WHERE so = ?`
+          : t === 'xin_muon' ? `SELECT so, ma, ngay, kieu, gio, phut, ${requestListColumns('xin_muon')}, trang_thai, nguoi_duyet, ngay_duyet, ly_do_tc FROM xin_muon WHERE so = ?`
+            : 'SELECT so, ma, trang_thai FROM don_khac WHERE so = ?';
+        row = await db.prepare(select).bind(so).first(); if (row) { table = t; if (t !== 'don_khac') row = { ...row, ...requestTextListLite(row) }; break; }
+      }
+      if (!row) return bad('Không tìm thấy đơn.', 404);
+      const BY = await hsLite(db, demo);
+      const owner = upMa(row.ma) === me, ownerHs = BY[upMa(row.ma)];
+      const canView = owner || (ownerHs && (upMa(ownerHs.ql) === me || (ownerHs.xem || []).includes(me))) || nguoiDuyet(BY, row.ma).includes(me) || duocDuyet(BY, me, row) || (table === 'xin_muon' && (await xmChoDuyet(db, BY, s.nv.ma)).some(x => x.so === so));
+      if (!canView) return bad('Không tìm thấy đơn.', 404);
+      let huy = 0;
+      const pending = ['Chờ duyệt', 'Đang chờ duyệt', 'Chờ đồng ý'].includes(row.trang_thai);
+      const cancelAllowed = table === 'don_khac' || canModifyOwnReq(row);
+      if (owner && (body.huy === 1 || body.huy === true) && pending && cancelAllowed) {
+        const res = await db.prepare("UPDATE " + table + " SET trang_thai = 'Đã hủy', cap_nhat = ? WHERE so = ? AND ma = ? AND trang_thai = ?").bind(now, so, row.ma, row.trang_thai).run();
+        if (res.meta && res.meta.changes) huy = 1;
+      }
+      await db.prepare('INSERT INTO an_don (ma, so, at) VALUES (?, ?, ?) ON CONFLICT(ma, so) DO UPDATE SET at = excluded.at').bind(s.nv.ma, so, now).run();
+      return json({ ok: true, an: 1, huy });
+    }
+    const hiddenRows = (await db.prepare('SELECT so, at FROM an_don WHERE ma = ? ORDER BY at DESC LIMIT 80').bind(s.nv.ma).all()).results;
+    if (!hiddenRows.length) return json({ ok: true, list: [] });
+    const atBySo = new Map(hiddenRows.map(x => [String(x.so), x.at])), sos = [...atBySo.keys()], found = [];
+    for (let i = 0; i < sos.length; i += 50) {
+      const chunk = sos.slice(i, i + 50), ph = chunk.map(() => '?').join(',');
+      found.push(...(await db.prepare(`SELECT d.so, d.ma, n.ten, d.loai, d.tu, d.den, d.so_ngay, ${requestListColumns('d')}, d.trang_thai, d.nguoi_duyet, d.ngay_duyet, d.ly_do_tc, d.duyet_ma FROM don d LEFT JOIN nv n ON n.ma = d.ma WHERE d.so IN (${ph})`).bind(...chunk).all()).results.map(x => ({ ...x, bang: 'don' })));
+      found.push(...(await db.prepare(`SELECT x.so, x.ma, n.ten, x.kieu, x.ngay, x.gio, x.phut, ${requestListColumns('x')}, x.trang_thai, x.nguoi_duyet, x.ngay_duyet, x.ly_do_tc, x.duyet_ma FROM xin_muon x LEFT JOIN nv n ON n.ma = x.ma WHERE x.so IN (${ph})`).bind(...chunk).all()).results.map(x => ({ ...x, bang: 'xin_muon' })));
+      found.push(...(await db.prepare(`SELECT k.so, k.ma, k.trang_thai FROM don_khac k WHERE k.so IN (${ph})`).bind(...chunk).all()).results.map(x => ({ ...x, bang: 'don_khac' })));
+    }
+    const BY = await hsLite(db, demo), list = [], xmVisible = new Set((await xmChoDuyet(db, BY, s.nv.ma)).map(x => String(x.so)));
+    for (const raw of found) {
+      const row = raw.bang === 'don_khac' ? raw : { ...raw, ...requestTextListLite(raw) };
+      const owner = upMa(row.ma) === me, ownerHs = BY[upMa(row.ma)];
+      const canView = owner || (ownerHs && (upMa(ownerHs.ql) === me || (ownerHs.xem || []).includes(me))) || nguoiDuyet(BY, row.ma).includes(me) || duocDuyet(BY, me, row) || (raw.bang === 'xin_muon' && xmVisible.has(String(row.so)));
+      if (!canView) continue;
+      const text = raw.bang === 'don_khac' ? {} : requestTextListLite(raw), a = approvalFields(row, BY);
+      list.push({ so: row.so, ma: row.ma, ten: row.ten || (ownerHs && ownerHs.ten) || '', bang: raw.bang, an_at: atBySo.get(String(row.so)), la_cua_toi: owner ? 1 : 0,
+        loai: raw.bang === 'don' ? row.loai || '' : raw.bang === 'xin_muon' ? xmTypeName(row.kieu) : '', kieu: row.kieu || '', tu: row.tu || row.ngay || '', den: row.den || row.ngay || '', ngay: row.ngay || '', so_ngay: row.so_ngay == null ? null : row.so_ngay, buoi: text.buoi || '', trang_thai: row.trang_thai || '', nguoi_duyet: row.nguoi_duyet || '', ngay_duyet: row.ngay_duyet || '', ly_do_tc: row.ly_do_tc || '', ...a });
+    }
+    list.sort((a, b) => (+b.an_at || 0) - (+a.an_at || 0));
+    return json({ ok: true, list });
   }
   if (p === '/api/to-chuc') {
     const s = await session(db, req, 'nv'); if (!s) return bad('Phiên đăng nhập đã hết. Đăng nhập lại.', 401);
